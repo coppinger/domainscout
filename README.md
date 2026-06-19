@@ -37,11 +37,31 @@ npm link        # or: node bin/domainscout.js <name>
 ```sh
 domainscout <name>          # check one name across every bundled extension
 domainscout <name> --json   # machine-readable output (all statuses)
+domainscout <name> --no-json # force the table when JSON is your default
+domainscout <name> --color  # / --no-color: override the configured color default
+domainscout config          # interactive menu: TLD set, output defaults, transparency view
 domainscout setup           # optional: store an API key for a keyed price source
 ```
 
 `<name>` is the bare name with no extension (e.g. `myidea`, not `myidea.com`).
 Confirmed-taken extensions are hidden — the point is spotting open names fast.
+
+## Configuration
+
+`domainscout config` opens an interactive, arrow-key menu (no dependencies) to
+tailor a run. Settings are stored in `~/.config/domainscout/config.json` and
+layered over the bundled defaults — the generated `data/tlds.json` is never
+touched. Explicit CLI flags (`--json`, `--no-json`, `--color`, `--no-color`)
+always override the saved defaults for a single run.
+
+- **Manage TLDs** — enable/disable which extensions get checked, and add your own
+  custom TLD (with its RDAP base URL, or none for a "can't check" entry).
+- **Output defaults** — default to JSON, colorize the table, and choose whether
+  `taken` / `error` / `can't check` rows appear (`available` is always shown).
+- **Behind the scenes** — a read-only view of the effective set: which TLDs will
+  actually be checked (RDAP base present), which can't be (no RDAP base), and
+  which you've disabled. Piping `domainscout config` to a non-terminal prints
+  this view directly.
 
 ## How it works
 

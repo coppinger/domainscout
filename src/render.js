@@ -6,6 +6,16 @@
 // Sort order for display: available first, then the markers, then taken last.
 const STATUS_ORDER = { available: 0, 'no-price': 1, unsupported: 2, error: 3, taken: 4 };
 
+// SGR color codes for the availability column (green/red/yellow/grey). no-price
+// reads as available. Color is opt-in and applied AFTER padding (see fmtCells)
+// so escape bytes never enter the column-width math.
+const SGR = { available: 32, taken: 31, error: 33, unsupported: 90 };
+function paintAvail(paddedCell, status, on) {
+  if (!on) return paddedCell;
+  const code = SGR[status === 'no-price' ? 'available' : status];
+  return code ? `\x1b[${code}m${paddedCell}\x1b[0m` : paddedCell;
+}
+
 function sortRows(rows) {
   return [...rows].sort((a, b) => {
     const d = (STATUS_ORDER[a.status] ?? 9) - (STATUS_ORDER[b.status] ?? 9);
@@ -36,27 +46,44 @@ function priceCell(price) {
   return price == null ? 'n/a' : `$${price.toFixed(2)}`;
 }
 
-// Available-only aligned table. Confirmed-taken rows are dropped (the whole
-// point is spotting open names); available rows plus error/no-price/unsupported
-// markers are kept so options are never silently hidden.
-export function renderTable(name, rows) {
-  const shown = sortRows(rows).filter((r) => r.status !== 'taken');
+// Aligned table. available + no-price are ALWAYS shown (the whole point is
+// spotting open names); the other statuses are opt-in via opts, defaulting to
+// today's behavior (taken hidden, error + unsupported shown). opts:
+//   { showTaken=false, showError=true, showUnsupported=true, color=false }
+export function renderTable(name, rows, opts = {}) {
+  const { showTaken = false, showError = true, showUnsupported = true, color = false } = opts;
+
+  const visible = new Set(['available', 'no-price']); // never hideable
+  if (showTaken) visible.add('taken');
+  if (showError) visible.add('error');
+  if (showUnsupported) visible.add('unsupported');
+  const shown = sortRows(rows).filter((r) => visible.has(r.status));
   if (shown.length === 0) {
     return `No available extensions found for "${name}".`;
   }
 
   const header = ['DOMAIN', 'AVAILABILITY', 'PRICE'];
-  const body = shown.map((r) => [`${name}.${r.tld}`, availabilityLabel(r.status), priceCell(r.price)]);
+  const body = shown.map((r) => ({
+    cells: [`${name}.${r.tld}`, availabilityLabel(r.status), priceCell(r.price)],
+    status: r.status,
+  }));
 
-  const widths = header.map((h, c) => Math.max(h.length, ...body.map((row) => row[c].length)));
-  const fmt = (row) =>
-    row
-      // left-align text columns, right-align the price column
-      .map((cell, c) => (c === 2 ? cell.padStart(widths[c]) : cell.padEnd(widths[c])))
+  // Widths from the RAW (uncolored) cell strings so color escapes never skew them.
+  const widths = header.map((h, c) => Math.max(h.length, ...body.map((row) => row.cells[c].length)));
+  const fmtCells = (cells, status, on) =>
+    cells
+      .map((cell, c) => {
+        // left-align text columns, right-align the price column
+        const padded = c === 2 ? cell.padStart(widths[c]) : cell.padEnd(widths[c]);
+        return c === 1 ? paintAvail(padded, status, on) : padded; // colorize availability only
+      })
       .join('  ')
       .trimEnd();
 
-  return [fmt(header), ...body.map(fmt)].join('\n');
+  return [
+    fmtCells(header, null, false), // header never colored
+    ...body.map((row) => fmtCells(row.cells, row.status, color)),
+  ].join('\n');
 }
 
 // Machine-readable output: ALL rows (every status), so consumers get the full

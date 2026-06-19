@@ -8,7 +8,8 @@ import { pool } from '../src/pool.js';
 import { checkAvailability } from '../src/rdap.js';
 import { loadPriceMap } from '../src/price.js';
 import { renderTable, toJson } from '../src/render.js';
-import { loadKey, runSetup } from '../src/config.js';
+import { loadKey, runSetup, loadConfig, resolveEffectiveTlds, resolveOutputDefaults } from '../src/config.js';
+import { runConfigMenu } from '../src/config-menu.js';
 
 const POOL_SIZE = 8; // fixed concurrency — fast while spreading load across registries
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -20,11 +21,17 @@ const TLDS_PATH = join(__dirname, '..', 'data', 'tlds.json');
 const PROVIDER_NEEDS_KEY = false;
 
 function usage() {
-  console.error(`Usage: domainscout <name> [--json]
+  console.error(`Usage: domainscout <name> [--json|--no-json] [--color|--no-color]
        domainscout setup
+       domainscout config
 
-  <name>   project-name candidate to check across extensions (no dots)
-  --json   machine-readable output`);
+  <name>       project-name candidate to check across extensions (no dots)
+  --json       machine-readable output (overrides the configured default)
+  --no-json    force the table even when JSON is the configured default
+  --color      colorize the table (overrides config)
+  --no-color   plain table (overrides config)
+  setup        store an API key (dormant; Porkbun pricing is keyless)
+  config       interactive menu: TLD set, output defaults, behind-the-scenes view`);
 }
 
 async function loadTlds() {
@@ -36,9 +43,14 @@ async function loadTlds() {
 async function main() {
   const argv = process.argv.slice(2);
 
-  // Reserved subcommand; dispatched before the main parse since it takes no name.
+  // Reserved subcommands; dispatched before the main parse since they take no name.
   if (argv[0] === 'setup') {
     await runSetup();
+    return;
+  }
+  if (argv[0] === 'config') {
+    // bin/ owns TLDS_PATH; pass the bundled map in so config code stays path-agnostic.
+    await runConfigMenu({ bundledTlds: await loadTlds() });
     return;
   }
 
@@ -46,7 +58,14 @@ async function main() {
   try {
     ({ values, positionals } = parseArgs({
       args: argv,
-      options: { json: { type: 'boolean', default: false } },
+      // No defaults: an absent boolean flag is `undefined`, so a per-run flag is
+      // distinguishable from the configured default it overrides.
+      options: {
+        json: { type: 'boolean' },
+        'no-json': { type: 'boolean' },
+        color: { type: 'boolean' },
+        'no-color': { type: 'boolean' },
+      },
       allowPositionals: true,
     }));
   } catch (err) {
@@ -68,14 +87,21 @@ async function main() {
 
   // Provider-conditional key gate. Keyless Porkbun never blocks; the read still
   // honors the env-var/config mechanism so a keyed provider would Just Work.
+  const config = await loadConfig();
   const apiKey = await loadKey();
   if (PROVIDER_NEEDS_KEY && !apiKey) {
     console.error('No API key found. Run: domainscout setup');
     process.exit(1);
   }
 
-  const tldMap = await loadTlds();
+  // Effective TLD set = bundled map with the user's override layer applied
+  // (disabled removed, custom added). Bundled data/tlds.json is never mutated.
+  const tldMap = resolveEffectiveTlds(await loadTlds(), config.tldOverrides);
   const tlds = Object.keys(tldMap);
+  if (tlds.length === 0) {
+    console.error('All TLDs are disabled — run `domainscout config` to enable some.');
+    process.exit(2);
+  }
 
   // Availability (RDAP, per-TLD pool) and price (one bulk fetch) are independent,
   // so run them concurrently and wait for both — wall time is the slower of the
@@ -99,7 +125,24 @@ async function main() {
     return { tld, status, price };
   });
 
-  console.log(values.json ? toJson(normalized, rows) : renderTable(normalized, rows));
+  // Output: explicit CLI flags beat the configured defaults per run. Color is
+  // additionally force-disabled when stdout isn't a TTY so piped output stays clean.
+  const od = resolveOutputDefaults(config);
+  const useJson =
+    values.json === true ? true : values['no-json'] === true ? false : od.json;
+  const useColor =
+    (values.color === true ? true : values['no-color'] === true ? false : od.color) &&
+    Boolean(process.stdout.isTTY);
+
+  const out = useJson
+    ? toJson(normalized, rows)
+    : renderTable(normalized, rows, {
+        showTaken: od.showTaken,
+        showError: od.showError,
+        showUnsupported: od.showUnsupported,
+        color: useColor,
+      });
+  console.log(out);
 }
 
 main().catch((err) => {
