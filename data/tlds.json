@@ -1,0 +1,16 @@
+{
+  "com": "https://rdap.verisign.com/com/v1/",
+  "net": "https://rdap.verisign.com/net/v1/",
+  "org": "https://rdap.publicinterestregistry.org/rdap/",
+  "io": "https://rdap.identitydigital.services/rdap/",
+  "ai": "https://rdap.identitydigital.services/rdap/",
+  "dev": "https://pubapi.registry.google/rdap/",
+  "app": "https://pubapi.registry.google/rdap/",
+  "xyz": "https://rdap.centralnic.com/xyz/",
+  "co": null,
+  "me": null,
+  "tv": "https://rdap.nic.tv/",
+  "sh": "https://rdap.identitydigital.services/rdap/",
+  "gg": null,
+  "uk": "https://rdap.nominet.uk/uk/"
+}

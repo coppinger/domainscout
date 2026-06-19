@@ -1,0 +1,21 @@
+{
+  "name": "domainscout",
+  "version": "0.1.0",
+  "description": "CLI to check domain name availability and first-year registration price across extensions",
+  "type": "module",
+  "bin": {
+    "domainscout": "./bin/domainscout.js"
+  },
+  "engines": {
+    "node": ">=26"
+  },
+  "scripts": {
+    "build": "node scripts/build-tlds.js"
+  },
+  "files": [
+    "bin",
+    "src",
+    "data"
+  ],
+  "license": "MIT"
+}
