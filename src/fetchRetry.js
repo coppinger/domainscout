@@ -6,11 +6,11 @@
 // resolve normally and callers branch on response.status. Only network errors
 // and timeouts (TimeoutError / AbortError) throw, which is what we retry on; if
 // every attempt throws, the final error propagates for the caller to catch.
-export async function fetchWithRetry(url, { tries = 2, ms = 6000, init = {} } = {}) {
+export async function fetchWithRetry(url, { tries = 2, ms = 6000, init = {}, fetchImpl = fetch } = {}) {
   let lastErr;
   for (let attempt = 0; attempt < tries; attempt++) {
     try {
-      return await fetch(url, { ...init, signal: AbortSignal.timeout(ms) });
+      return await fetchImpl(url, { ...init, signal: AbortSignal.timeout(ms) });
     } catch (err) {
       lastErr = err;
     }

@@ -39,6 +39,8 @@ domainscout <name>          # check one name across every bundled extension
 domainscout <name> --json   # machine-readable output (all statuses)
 domainscout <name> --no-json # force the table when JSON is your default
 domainscout <name> --color  # / --no-color: override the configured color default
+domainscout add <tld>       # add a custom TLD; Claude finds + verifies its RDAP server
+domainscout add <tld> <url> # ...or give the RDAP base URL yourself
 domainscout config          # interactive menu: TLD set, output defaults, transparency view
 domainscout setup           # optional: store an API key for a keyed price source
 ```
@@ -55,7 +57,21 @@ touched. Explicit CLI flags (`--json`, `--no-json`, `--color`, `--no-color`)
 always override the saved defaults for a single run.
 
 - **Manage TLDs** — enable/disable which extensions get checked, and add your own
-  custom TLD (with its RDAP base URL, or none for a "can't check" entry).
+  custom TLD. Give its RDAP base URL, or leave it blank to have domainscout find
+  it. It first checks the **IANA RDAP bootstrap** — the authoritative registry
+  that covers every gTLD (`.day`, `.app`, `.dev`, …), no API key needed. For the
+  ccTLDs the bootstrap omits, if `ANTHROPIC_API_KEY` is set Claude looks up the
+  server as a fallback. Either way domainscout **verifies the answer live** before
+  trusting it (a bootstrap base must answer RDAP; a Claude guess must resolve a
+  known-registered control domain *and* 404 a gibberish name) — an unverified
+  result is stored as "can't check", never as a real availability source. Set
+  `DOMAINSCOUT_AI_MODEL` to pick a different fallback model (default
+  `claude-haiku-4-5`; e.g. `claude-opus-4-8` is more capable).
+
+  Prefer one command? `domainscout add day` does the same from the shell —
+  bootstrap first, Claude as fallback — or pass the base URL yourself with
+  `domainscout add day https://pubapi.registry.google/rdap/`. Either way the
+  verified-or-"can't check" rule above still holds.
 - **Output defaults** — default to JSON, colorize the table, and choose whether
   `taken` / `error` / `can't check` rows appear (`available` is always shown).
 - **Behind the scenes** — a read-only view of the effective set: which TLDs will

@@ -12,6 +12,10 @@
 import { writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
+import { isLive, isAuthoritative, bootstrapBase } from '../src/rdap-verify.js';
+import { lookupWhoisServer } from '../src/whois.js';
+
+const BUILD_UA = 'domainscout-build/0.x';
 
 const BOOTSTRAP_URL = 'https://data.iana.org/rdap/dns.json';
 
@@ -45,53 +49,15 @@ const CONTROL_DOMAINS = {
   gg: 'nic.gg',
 };
 
-function bootstrapBase(services, tld) {
-  for (const [tlds, urls] of services) {
-    if (tlds.includes(tld) && urls?.length) {
-      const u = urls[0];
-      return u.endsWith('/') ? u : u + '/';
-    }
-  }
-  return null;
-}
-
-const gibberish = (tld) => `zzz-domainscout-probe-9173.${tld}`;
-
-async function rdapStatus(base, domain) {
-  try {
-    const res = await fetch(`${base}domain/${domain}`, {
-      redirect: 'follow',
-      headers: { Accept: 'application/rdap+json', 'User-Agent': 'domainscout-build/0.x' },
-      signal: AbortSignal.timeout(8000),
-    });
-    return res.status;
-  } catch {
-    return 0; // network error / timeout
-  }
-}
-
-// Bootstrap bases are authoritative by IANA definition — only confirm the server
-// answers a domain query with RDAP semantics (200 or 404).
-async function isLive(base, tld) {
-  const s = await rdapStatus(base, gibberish(tld));
-  return s === 200 || s === 404;
-}
-
-// A GUESSED base must PROVE it is authoritative for this TLD: a known-registered
-// control returns 200 AND a free name returns 404. A non-authoritative server
-// 404s everything, so the control's non-200 rejects it.
-async function isAuthoritative(base, tld) {
-  const control = CONTROL_DOMAINS[tld];
-  if (!control) return false; // can't verify a guess without a control
-  const [c, g] = await Promise.all([rdapStatus(base, control), rdapStatus(base, gibberish(tld))]);
-  return c === 200 && g === 404;
-}
-
+// Authority checks (isLive / isAuthoritative) and the bootstrap lookup
+// (bootstrapBase) live in src/rdap-verify.js so the build script and the runtime
+// discovery path share one implementation. We pass the build-specific
+// User-Agent through to the live checks.
 async function resolveBase(services, tld) {
   const boot = bootstrapBase(services, tld);
-  if (boot && (await isLive(boot, tld))) return boot;
+  if (boot && (await isLive(boot, tld, { userAgent: BUILD_UA }))) return boot;
   for (const base of MANUAL_CANDIDATES[tld] ?? []) {
-    if (await isAuthoritative(base, tld)) return base;
+    if (await isAuthoritative(base, tld, CONTROL_DOMAINS[tld], { userAgent: BUILD_UA })) return base;
   }
   return null;
 }
@@ -116,6 +82,20 @@ async function main() {
 
   const withRdap = Object.values(map).filter(Boolean).length;
   console.log(`\nWrote ${outPath} (${withRdap}/${STARTER_TLDS.length} TLDs with a verified RDAP base).`);
+
+  // WHOIS servers for the reserved-name cross-check (src/whois.js). Sourced from
+  // the IANA referral per TLD; TLDs absent here fall back to a live IANA lookup
+  // at runtime, so this file is an optimization, not a hard requirement.
+  console.log(`\nResolving WHOIS servers (IANA referral)…`);
+  const whoisMap = {};
+  for (const tld of STARTER_TLDS) {
+    const server = await lookupWhoisServer(tld, {});
+    if (server) whoisMap[tld] = server;
+    console.log(`  whois .${tld.padEnd(4)} ${server ?? '(none — runtime IANA fallback)'}`);
+  }
+  const whoisPath = join(outDir, 'whois.json');
+  await writeFile(whoisPath, JSON.stringify(whoisMap, null, 2) + '\n');
+  console.log(`\nWrote ${whoisPath} (${Object.keys(whoisMap).length}/${STARTER_TLDS.length} TLDs with a WHOIS server).`);
 }
 
 main().catch((e) => {

@@ -10,7 +10,9 @@
     "node": ">=26"
   },
   "scripts": {
-    "build": "node scripts/build-tlds.js"
+    "build": "node scripts/build-tlds.js",
+    "test": "node --test",
+    "test:live": "DOMAINSCOUT_LIVE=1 node --test"
   },
   "files": [
     "bin",

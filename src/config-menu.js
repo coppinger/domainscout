@@ -5,6 +5,7 @@ import {
   categorizeTlds,
   CONFIG_FILE,
 } from './config.js';
+import { discoverRdapBase, aiKey, aiModel } from './tld-discovery.js';
 
 // Interactive, zero-dependency config menu for `domainscout config`.
 //
@@ -395,6 +396,11 @@ async function manageTldsScreen({ bundledTlds, draft }) {
 
 // Line-input interlude (cooked mode) to add a custom TLD. Drops out of raw mode,
 // runs a readline prompt, then restores raw mode for the caller's redraw.
+//
+// The RDAP base can be typed by hand or, when left blank, discovered by Claude
+// (see src/tld-discovery.js) — but a discovered base is stored ONLY if it
+// verifies live as authoritative. Anything unverified, or any failure, stores a
+// null base ("can't check") rather than risk a guessed availability answer.
 async function addCustomInterlude({ draft }) {
   detachInput(); // hand stdin to readline; our persistent listener must not compete
   try {
@@ -413,7 +419,8 @@ async function addCustomInterlude({ draft }) {
       return;
     }
 
-    const rawBase = (await rl.question('RDAP base URL (blank = can\'t check): ')).trim();
+    const aiHint = aiKey() ? 'blank = find it with Claude' : 'blank = can\'t check';
+    const rawBase = (await rl.question(`RDAP base URL (${aiHint}): `)).trim();
     let base = null;
     if (rawBase) {
       let url;
@@ -428,6 +435,8 @@ async function addCustomInterlude({ draft }) {
         return;
       }
       base = rawBase.endsWith('/') ? rawBase : rawBase + '/'; // rdap.js appends "domain/..."
+    } else {
+      base = await discoverBaseInterlude(rl, rawTld);
     }
 
     draft.tldOverrides.custom[rawTld] = base;
@@ -444,6 +453,41 @@ async function addCustomInterlude({ draft }) {
     attachInput(); // resume our buffered key reader
     write(`${ESC}[?25l`); // hide cursor again
   }
+}
+
+// Blank RDAP base -> discover it. Tries the IANA bootstrap first (no key needed),
+// then Claude for TLDs it omits. Returns a verified base string, or null
+// ("can't check") on no-key / failure / unverified. Runs inside the same cooked-
+// mode readline as addCustomInterlude; prints what happened and waits for Enter.
+async function discoverBaseInterlude(rl, tld) {
+  write(
+    aiKey()
+      ? `\nLooking up .${tld}'s RDAP server (IANA bootstrap, then Claude ${aiModel()} if needed), verifying it…\n`
+      : `\nLooking up .${tld}'s RDAP server in the IANA bootstrap, verifying it…\n`,
+  );
+  const result = await discoverRdapBase(tld);
+
+  if (result.ok) {
+    if (result.source === 'bootstrap') {
+      write(`Found in the IANA bootstrap: ${hostOf(result.base)} (verified live).\n`);
+    } else {
+      write(`Verified: ${hostOf(result.base)} (checked against ${result.controlDomain}).\n`);
+      if (result.notes) write(`Note: ${result.notes}\n`);
+    }
+  } else if (result.reason === 'no-key') {
+    write(`".${tld}" isn't in the IANA bootstrap and no ANTHROPIC_API_KEY is set — adding it as can't-check.\n`);
+    write('Set ANTHROPIC_API_KEY to have Claude find TLDs the bootstrap omits.\n');
+  } else if (result.reason === 'unverified') {
+    const guess = result.candidates?.[0]?.rdapBase;
+    write('Claude suggested a server but it did not verify as authoritative — ');
+    write(`adding ".${tld}" as can't-check to stay safe.\n`);
+    if (guess) write(`(unverified guess: ${guess} — investigate manually if you trust it)\n`);
+  } else {
+    const why = result.reason === 'request-failed' ? (result.error?.message ?? 'request failed') : result.reason;
+    write(`Couldn't determine an RDAP server (${why}) — adding ".${tld}" as can't-check.\n`);
+  }
+  await rl.question('Press Enter to continue. ');
+  return result.ok ? result.base : null;
 }
 
 // ── Screen 2: output defaults ────────────────────────────────────────────────

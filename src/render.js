@@ -1,15 +1,17 @@
 // Output formatting. Every row is { tld, status, price } where status is one of:
-//   available | taken | error | no-price | unsupported
+//   available | taken | reserved | error | no-price | unsupported
 // and price is a number (when known) or null. The same rows feed both the
 // aligned table and the JSON output.
 
-// Sort order for display: available first, then the markers, then taken last.
-const STATUS_ORDER = { available: 0, 'no-price': 1, unsupported: 2, error: 3, taken: 4 };
+// Sort order for display: available first, then the markers, then the
+// not-gettable statuses (reserved, taken) last.
+const STATUS_ORDER = { available: 0, 'no-price': 1, unsupported: 2, error: 3, reserved: 4, taken: 5 };
 
-// SGR color codes for the availability column (green/red/yellow/grey). no-price
-// reads as available. Color is opt-in and applied AFTER padding (see fmtCells)
-// so escape bytes never enter the column-width math.
-const SGR = { available: 32, taken: 31, error: 33, unsupported: 90 };
+// SGR color codes for the availability column (green/red/yellow/grey/magenta).
+// no-price reads as available; reserved is magenta to read distinct from taken's
+// red. Color is opt-in and applied AFTER padding (see fmtCells) so escape bytes
+// never enter the column-width math.
+const SGR = { available: 32, taken: 31, error: 33, unsupported: 90, reserved: 35 };
 function paintAvail(paddedCell, status, on) {
   if (!on) return paddedCell;
   const code = SGR[status === 'no-price' ? 'available' : status];
@@ -34,11 +36,21 @@ function availabilityLabel(status) {
       return "can't check";
     case 'error':
       return 'error';
+    case 'reserved':
+      return 'reserved';
     case 'taken':
       return 'taken';
     default:
       return status;
   }
+}
+
+// Merge one TLD's availability verdict with its price into the final display
+// status. The ONLY derived status: an otherwise-available name with no known
+// price becomes 'no-price' (still shown as available; the price cell carries the
+// difference). reserved/taken/error/unsupported pass through untouched.
+export function deriveStatus(availability, price) {
+  return availability === 'available' && price == null ? 'no-price' : availability;
 }
 
 // price is already number|null by the time it reaches here (see price.js).
@@ -47,13 +59,15 @@ function priceCell(price) {
 }
 
 // Aligned table. available + no-price are ALWAYS shown (the whole point is
-// spotting open names); the other statuses are opt-in via opts, defaulting to
-// today's behavior (taken hidden, error + unsupported shown). opts:
+// spotting open names), and so is reserved — surfacing a name that LOOKS open but
+// isn't registrable is exactly why the WHOIS cross-check exists. The other
+// statuses are opt-in via opts, defaulting to today's behavior (taken hidden,
+// error + unsupported shown). opts:
 //   { showTaken=false, showError=true, showUnsupported=true, color=false }
 export function renderTable(name, rows, opts = {}) {
   const { showTaken = false, showError = true, showUnsupported = true, color = false } = opts;
 
-  const visible = new Set(['available', 'no-price']); // never hideable
+  const visible = new Set(['available', 'no-price', 'reserved']); // never hideable
   if (showTaken) visible.add('taken');
   if (showError) visible.add('error');
   if (showUnsupported) visible.add('unsupported');
