@@ -37,16 +37,30 @@ run the CLI against a known-taken name (e.g. `google`) and a likely-free one.
 lookups concurrently via `Promise.all` (wall time = the slower one, not the sum):
 
 1. **Availability** — `pool()` (`src/pool.js`) fans out over every TLD in
-   `data/tlds.json`, calling `checkAvailability()` (`src/rdap.js`) per TLD. A
-   resulting `available` (RDAP 404) is then cross-checked via WHOIS
-   (`verifyAvailable()`, `src/whois.js`) — see the WHOIS section below.
+   `data/tlds.json` through a **3-layer source cascade** (each layer emits a
+   verdict ONLY on a confident signal; ambiguity/failure → `unsupported`/`error`,
+   never a guess):
+   1. **RDAP** — when the TLD has a bundled base, `checkAvailability()`
+      (`src/rdap.js`); a resulting `available` (RDAP 404) is cross-checked via
+      WHOIS (`verifyAvailable()`, `src/whois.js`) — see the WHOIS section.
+   2. **WHOIS-primary** — when the base is `null` (no bundled RDAP server),
+      `classifyAvailability()` (`src/whois.js`) decides availability from WHOIS
+      directly (free→available / registered→taken / reserved→reserved; ambiguous
+      → `unsupported`). This is what now resolves RDAP-less ccTLDs (`.co`, `.gg`,
+      `.us`, `.so`, …) keylessly.
+   3. **Fastly backstop** (optional, keyed) — after the pool, `bin/` fans
+      per-domain `fastlyDomainStatus()` calls (`src/fastly.js`) through the same
+      pool to resolve any TLD the keyless layers left as `unsupported`/`error`.
+      It only fills gaps (never overrides a confident RDAP/WHOIS verdict) and is
+      fail-soft (no key / any failure → no signal, keyless answer stands).
+      Enabled by `DOMAINSCOUT_FASTLY_KEY` (a Fastly API token) — see below.
 2. **Price** — `loadPriceMap()` (`src/price.js`) does one bulk fetch of Porkbun's
    pricing list, disk-cached 24h.
 
-The two results are merged into one `{ tld, status, price }` row per TLD, then
-handed to `renderTable()` / `toJson()` (`src/render.js`). All network calls go
-through `fetchWithRetry()` (`src/fetchRetry.js`): retry-once + per-attempt
-`AbortSignal.timeout`.
+The availability + price results are merged into one `{ tld, status, price }` row
+per TLD, then handed to `renderTable()` / `toJson()` (`src/render.js`). All
+network calls go through `fetchWithRetry()` (`src/fetchRetry.js`): retry-once +
+per-attempt `AbortSignal.timeout`.
 
 Before the lookups, `bin/` calls `loadConfig()` and `resolveEffectiveTlds()`
 (`src/config.js`) to apply the per-user override layer to the bundled TLD map,
@@ -65,6 +79,8 @@ each other), `resolveEffectiveTlds`, `resolveOutputDefaults`, `categorizeTlds`.
 `tldOverrides` (`{ disabled: string[], custom: { tld: rdapBase|null } }`), and
 `output` (`{ json, color, showTaken, showError, showUnsupported }`). `loadConfig`
 normalizes a hand-mangled file rather than throwing, and preserves unknown keys.
+The Fastly backstop token is **env-only** (`DOMAINSCOUT_FASTLY_KEY`) and is never
+written here; the `config` menu surfaces whether it's set but cannot store it.
 
 **`resolveEffectiveTlds` order is load-bearing:** copy bundled → overlay custom →
 delete disabled *last* (so disabling a custom TLD removes it). A `null` base from
@@ -113,46 +129,89 @@ live regardless). `src/rdap-verify.js` is the single home for the bootstrap look
 and authority checks (`bootstrapBase`/`isLive`/`isAuthoritative`), shared by
 `build-tlds.js` and the discovery path so the rules live in one place.
 
-## WHOIS reserved-name cross-check (`src/whois.js`)
+## WHOIS — two roles (`src/whois.js`)
 
-RDAP only knows *registered* names: a registry-**reserved**/blocked/premium name
-has no registration record, so its RDAP query returns a bare `404` — identical to
-a genuinely-free name (for some registries, e.g. nic.tv, byte-for-byte). RDAP
-alone therefore reports reserved names as `available` (this was the `mahi.tv`
-bug). The fix: after RDAP yields `available`, `bin/` calls `verifyAvailable()`
-(zero-dep WHOIS over `node:net` TCP/43) to catch what RDAP can't see.
+WHOIS (zero-dep, plain TCP/43 over `node:net`) serves two distinct purposes, both
+governed by the same rule: **a verdict is emitted ONLY on a confident WHOIS
+signal; a timeout / unreachable server / ambiguous response is "no signal".**
+`classifyDomain()` is the shared pure classifier (→ `reserved` / `registered` /
+`free` / `unknown`); the two entry points differ in what they do with it.
 
-**It only ever REFINES `available` DOWNWARD, and only on a confident positive
-signal** — `classifyDomain()` returns `reserved` (→ `reserved`) or `registered`
-(→ `taken`) only for specific phrases; a timeout / unreachable server / ambiguous
-/ "free" response leaves RDAP's `available` untouched. So the "a failure NEVER
-reads as `taken`" invariant holds: WHOIS never manufactures a `taken`/`reserved`
-from a failure, and never upgrades a non-`available` result. The reserved regex
-is deliberately narrow (`reserved domain name`, `status: reserved`, …) so the
-ubiquitous "All rights reserved" legalese can't flip free names to `reserved`.
+1. **`verifyAvailable()` — reserved-name cross-check (refine DOWNWARD).** RDAP
+   only knows *registered* names: a registry-**reserved**/blocked/premium name has
+   no registration record, so its RDAP query returns a bare `404` — identical to a
+   genuinely-free name (for some registries, e.g. nic.tv, byte-for-byte). RDAP
+   alone therefore reports reserved names as `available` (this was the `mahi.tv`
+   bug). After RDAP yields `available`, `bin/` calls `verifyAvailable()` to catch
+   what RDAP can't see. It only ever refines `available` → `reserved`/`taken`;
+   ambiguous/free/failure leaves RDAP's `available` untouched.
+
+2. **`classifyAvailability()` — WHOIS as a PRIMARY source.** For TLDs with no RDAP
+   base (`null` in `tlds.json`), `bin/` decides availability from WHOIS outright:
+   `free`→`available`, `registered`→`taken`, `reserved`→`reserved`, and crucially
+   `unknown`/empty→`unsupported` ("can't check"). This is what resolves RDAP-less
+   ccTLDs (`.co`, `.gg`, `.us`, `.so`, …) keylessly. It never manufactures a
+   `taken`/`available` from a failure — ambiguity stays `unsupported`.
+
+The reserved/registered regexes in `classifyDomain()` are deliberately narrow
+(`reserved domain name`, `status: reserved`, dated registration metadata, plus a
+few registry-specific phrases like CIDR's `registered until` and DENIC's
+`status: connect`) so the ubiquitous "All rights reserved" legalese can't flip
+free names, and a not-found boilerplate can't read as registered.
 
 WHOIS servers come from generated `data/whois.json` (`{ tld: whoisServer }`,
 built by `build-tlds.js` from the IANA referral), with a live IANA-referral
-fallback (`lookupWhoisServer`) for custom TLDs absent from the bundle. The check
-runs inside the existing pool (concurrent, only on `available` results) and is
-opt-out via `DOMAINSCOUT_NO_WHOIS` for a pure-RDAP run.
+fallback (`lookupWhoisServer`) for custom TLDs absent from the bundle. Both roles
+run inside the existing pool and are opt-out via `DOMAINSCOUT_NO_WHOIS` (which
+makes null-base TLDs go straight to `unsupported` / the Fastly backstop).
+
+## Fastly backstop (`src/fastly.js`) — optional keyed universal source
+
+When RDAP and WHOIS-primary both leave a TLD as `unsupported`/`error` (stubborn
+ccTLD registries with an unparseable WHOIS format, e.g. `.de`/`.it`/`.eu`/`.es`),
+an optional **Fastly Domain Research API** lookup fills the gap. This is the
+successor to the now-deprecated Domainr API (Fastly acquired Domainr); it serves
+the same `status` token vocabulary. After the pool, `bin/` collects every gap and
+fans a **per-domain `fastlyDomainStatus()` call** through the same pool —
+`GET https://api.fastly.com/domain-management/v1/tools/status?domain=<d>` with a
+`Fastly-Key` header (Fastly takes ONE domain per request, unlike Domainr's old
+comma-separated `/v2/status`). It maps the space-delimited tokens conservatively
+(`mapFastlyStatus`: `active`→taken, `reserved`→reserved,
+`inactive`/`premium`/`priced`→available, anything else→`unsupported`).
+
+It is **gap-fill only**: it never overrides a confident RDAP/WHOIS verdict, and
+it is fail-soft (no key, non-200, or any error → `unsupported` (no signal) → the
+keyless answer stands). The token is **env-only** — `DOMAINSCOUT_FASTLY_KEY`,
+read by `loadFastlyKey()` and deliberately **never written to `config.json`** (a
+secret stays in the environment where the user controls its lifetime); it's kept
+separate from the dormant price `apiKey` and from `ANTHROPIC_API_KEY`. The
+`config` menu's "Fastly backstop" entry is read-only: it reports whether the env
+var is set and how to export it, but cannot store it. Note the Fastly Domain
+Research product is disabled by default and must be enabled on a Fastly account
+before a token works. Without a token the tool runs RDAP + WHOIS exactly as
+before.
 
 ## Invariants — do not break these
 
-- **A failure NEVER reads as `taken`.** Availability is decided *only* by HTTP
-  status: `404 → available`, `200 → taken`, everything else (429/403/5xx,
-  network error, timeout) → `error`. The WHOIS cross-check (above) extends this:
-  it may only turn an `available` into `reserved`/`taken` on a confident WHOIS
-  signal, never on a failure. This rule is load-bearing across `rdap.js`,
-  `whois.js`, `fetchRetry.js`, and `build-tlds.js` — honor it in any change.
+- **A failure NEVER reads as `taken`.** RDAP availability is decided *only* by
+  HTTP status: `404 → available`, `200 → taken`, everything else (429/403/5xx,
+  network error, timeout) → `error`. Every other source is held to the same bar:
+  the WHOIS cross-check may only refine `available` → `reserved`/`taken` on a
+  confident signal; WHOIS-primary and the Fastly backstop only emit a verdict on
+  a confident signal and otherwise yield `unsupported`. No source ever
+  manufactures a `taken`/`available`/`reserved` from a failure or ambiguity. This
+  rule is load-bearing across `rdap.js`, `whois.js`, `fastly.js`,
+  `fetchRetry.js`, and `build-tlds.js` — honor it in any change.
 - **The pool worker must never throw/reject.** `pool()` relies on this so
   `Promise.all` can't short-circuit and every TLD keeps its index-aligned slot.
   Map failures to a result object instead of throwing.
 - **`loadPriceMap()` always resolves**, falling back to a stale cache, then `{}`
   (every row degrades to `no-price`) rather than crashing the session.
 - **TLDs are never silently dropped.** A TLD with no working RDAP server is
-  `null` in `tlds.json` and surfaces as `unsupported` ("can't check", price
-  shown) — never guessed. `renderTable` hides only confirmed-`taken` rows *by
+  `null` in `tlds.json`; at runtime it is resolved by WHOIS-primary (then the
+  Fastly backstop if keyed), and only surfaces as `unsupported` ("can't check",
+  price shown) when *no* source returns a confident verdict — never guessed.
+  `renderTable` hides only confirmed-`taken` rows *by
   default* (the `output` toggles can reveal taken/error/unsupported but
   `available`/`no-price`/`reserved` are never hideable — surfacing a name that
   looks open but isn't is the whole point of the WHOIS check); `toJson` always
@@ -165,8 +224,10 @@ opt-out via `DOMAINSCOUT_NO_WHOIS` for a pure-RDAP run.
 
 ## Status lifecycle
 
-RDAP/pool produce `available | taken | error | unsupported`; the WHOIS
-cross-check can refine an `available` into `reserved` or `taken`. The merge step
+The source cascade produces `available | taken | error | unsupported`: RDAP/pool
+and WHOIS-primary set the base verdict, the WHOIS cross-check can refine an RDAP
+`available` into `reserved` or `taken`, and the Fastly backstop can turn an
+`unsupported`/`error` into `available`/`taken`/`reserved`. The merge step
 in `bin/` (`deriveStatus`, exported from `render.js`) adds one derived status:
 `available` + no price → **`no-price`** (reserved/taken never derive to
 no-price). `render.js` owns display: `STATUS_ORDER` (available first,
@@ -201,7 +262,14 @@ guessed base to the identical rule.
 
 - `~/.cache/domainscout/porkbun-prices.json` — price cache (24h TTL; delete to
   force refresh).
-- `~/.config/domainscout/config.json` — mode 0600. Holds the API key (env var
-  `DOMAINSCOUT_API_KEY` takes precedence) **and** the `tldOverrides` / `output`
-  namespaces written by `config`. `setup` and `config` write disjoint namespaces
-  through the same atomic `saveConfig`, so neither clobbers the other.
+- `~/.config/domainscout/config.json` — mode 0600. Holds the dormant price
+  `apiKey` (env `DOMAINSCOUT_API_KEY` precedence) and the `tldOverrides` /
+  `output` namespaces written by `config`. The Fastly backstop token is NOT
+  stored here — it's env-only (`DOMAINSCOUT_FASTLY_KEY`). `setup` and `config`
+  write disjoint namespaces through the same atomic `saveConfig`, so neither
+  clobbers the other.
+
+Relevant env vars: `DOMAINSCOUT_FASTLY_KEY` (Fastly Domain Research backstop token),
+`DOMAINSCOUT_NO_WHOIS` (skip all WHOIS — null-base TLDs go straight to the
+backstop/`unsupported`), `DOMAINSCOUT_API_KEY` (dormant price key),
+`ANTHROPIC_API_KEY` + `DOMAINSCOUT_AI_MODEL` (custom-TLD RDAP discovery).

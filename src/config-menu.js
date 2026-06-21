@@ -48,6 +48,7 @@ function selected(line, on) {
 
 export function transparencyText(bundled, overrides) {
   const { checkable, cantCheck, disabled } = categorizeTlds(bundled, overrides);
+  const hasBackstop = Boolean(process.env.DOMAINSCOUT_FASTLY_KEY);
   const lines = [];
   const tag = (e) => (e.custom ? '  (custom)' : '');
 
@@ -55,14 +56,14 @@ export function transparencyText(bundled, overrides) {
   lines.push(`Config: ${CONFIG_FILE}`);
   lines.push('');
 
-  lines.push(`WILL BE CHECKED — RDAP base present (${checkable.length})`);
+  lines.push(`CHECKED VIA RDAP — bundled RDAP base (${checkable.length})`);
   if (checkable.length === 0) lines.push('  (none)');
   for (const e of checkable) lines.push(`  ${e.tld.padEnd(8)}${hostOf(e.base)}${tag(e)}`);
   lines.push('');
 
-  lines.push(`CAN'T CHECK — no RDAP base, shown as "can't check" (${cantCheck.length})`);
+  lines.push(`CHECKED VIA WHOIS — no RDAP base, resolved by the WHOIS fallback (${cantCheck.length})`);
   if (cantCheck.length === 0) lines.push('  (none)');
-  for (const e of cantCheck) lines.push(`  ${e.tld.padEnd(8)}(no RDAP base)${tag(e)}`);
+  for (const e of cantCheck) lines.push(`  ${e.tld.padEnd(8)}(WHOIS-primary${hasBackstop ? ' + Fastly' : ''})${tag(e)}`);
   lines.push('');
 
   lines.push(`DISABLED BY YOU — skipped entirely, never checked (${disabled.length})`);
@@ -71,8 +72,11 @@ export function transparencyText(bundled, overrides) {
   lines.push('');
 
   lines.push(
-    `Summary: checking ${checkable.length} · can't-check ${cantCheck.length} · ` +
-      `disabled ${disabled.length}`,
+    `Note: WHOIS-only registries with an unparseable response still show "can't check"` +
+      (hasBackstop ? ', then the Fastly backstop fills what it can.' : '; set DOMAINSCOUT_FASTLY_KEY for the Fastly backstop.'),
+  );
+  lines.push(
+    `Summary: RDAP ${checkable.length} · WHOIS ${cantCheck.length} · disabled ${disabled.length}`,
   );
   return lines.join('\n');
 }
@@ -279,6 +283,7 @@ async function mainMenuLoop({ bundledTlds, draft, baseline }) {
   const rows = [
     { key: 'tlds', label: 'Manage TLDs' },
     { key: 'output', label: 'Output defaults' },
+    { key: 'backstop', label: 'Fastly backstop (env)' },
     { key: 'behind', label: 'Behind the scenes (read-only)' },
     { key: 'save', label: 'Save & exit' },
     { key: 'discard', label: 'Discard & exit' },
@@ -289,6 +294,7 @@ async function mainMenuLoop({ bundledTlds, draft, baseline }) {
     const names = allTldNames(bundledTlds, draft.tldOverrides);
     const enabled = names.length - draft.tldOverrides.disabled.length;
     const dirty = isDirty(draft, baseline);
+    const backstopStatus = process.env.DOMAINSCOUT_FASTLY_KEY ? 'active' : 'not set';
 
     write(CLEAR);
     write(`domainscout config${dirty ? '   * unsaved changes' : ''}\n`);
@@ -296,6 +302,7 @@ async function mainMenuLoop({ bundledTlds, draft, baseline }) {
     rows.forEach((r, i) => {
       let label = r.label;
       if (r.key === 'tlds') label += `   (${enabled} of ${names.length} enabled)`;
+      else if (r.key === 'backstop') label += `   (${backstopStatus})`;
       write(selected(`${i === idx ? '>' : ' '} ${label}`, i === idx) + '\n');
     });
     write(`\n↑/↓ move · Enter select · q/Esc quit\n`);
@@ -309,6 +316,7 @@ async function mainMenuLoop({ bundledTlds, draft, baseline }) {
       const choice = rows[idx].key;
       if (choice === 'tlds') await manageTldsScreen({ bundledTlds, draft });
       else if (choice === 'output') await outputDefaultsScreen({ draft });
+      else if (choice === 'backstop') await backstopInfoScreen();
       else if (choice === 'behind') await behindScenesScreen({ bundledTlds, draft });
       else if (choice === 'save') {
         await saveConfig({ tldOverrides: draft.tldOverrides, output: draft.output });
@@ -488,6 +496,33 @@ async function discoverBaseInterlude(rl, tld) {
   }
   await rl.question('Press Enter to continue. ');
   return result.ok ? result.base : null;
+}
+
+// ── Fastly backstop (read-only env-var status) ───────────────────────────────
+
+// The Fastly token is ENV-ONLY by design (loadFastlyKey reads
+// DOMAINSCOUT_FASTLY_KEY and the menu NEVER writes it to config.json), so this
+// is purely informational: show whether it's active and how to enable it. Stays
+// in raw mode — no readline, no draft, nothing to persist.
+async function backstopInfoScreen() {
+  for (;;) {
+    const active = Boolean(process.env.DOMAINSCOUT_FASTLY_KEY);
+    write(CLEAR);
+    write('Fastly backstop (optional)\n');
+    write(`${RULE}\n`);
+    write(`Status: ${active ? 'ACTIVE — DOMAINSCOUT_FASTLY_KEY is set' : 'not set'}\n\n`);
+    write("Fastly's Domain Research API (the successor to Domainr) is a universal\n");
+    write("availability source. It resolves the few TLDs RDAP and WHOIS can't\n");
+    write('(e.g. .es / .eu / .it). Without it the tool still checks everything\n');
+    write('else via RDAP + WHOIS.\n\n');
+    write('The token is read from the environment only — it is never written to\n');
+    write('disk. Enable it by exporting the variable in your shell:\n\n');
+    write('  export DOMAINSCOUT_FASTLY_KEY=<your-fastly-api-token>\n\n');
+    write('Esc/q back\n');
+
+    const key = await readKey();
+    if (key === 'esc' || key === 'quit' || key === 'enter') return;
+  }
 }
 
 // ── Screen 2: output defaults ────────────────────────────────────────────────

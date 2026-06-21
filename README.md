@@ -18,9 +18,9 @@ quillstride.sh   available     $31.20
 quillstride.tv   available     $26.26
 quillstride.uk   available      $5.66
 quillstride.xyz  available      $1.00
-quillstride.co   can't check    $9.58
-quillstride.gg   can't check   $51.80
-quillstride.me   can't check    $8.80
+quillstride.co   available      $9.58
+quillstride.gg   available     $51.80
+quillstride.me   available      $8.80
 ```
 
 ## Install
@@ -81,9 +81,25 @@ always override the saved defaults for a single run.
 
 ## How it works
 
-- **Availability** comes from **RDAP** (the modern WHOIS), queried directly
-  against each registry. No API key. `404 → available`, `200 → taken`. A failed
-  or timed-out check is reported as `error`, **never** as taken.
+- **Availability** is resolved by a three-layer cascade. Each layer only emits a
+  verdict on a confident signal — anything ambiguous, failed, or timed out stays
+  `can't check`/`error`, **never** a guess:
+  1. **RDAP** (the modern WHOIS), queried directly against each registry for any
+     TLD with a bundled RDAP server. No API key. `404 → available`,
+     `200 → taken`. An RDAP `available` is then cross-checked over WHOIS to catch
+     reserved/premium names that RDAP can't see.
+  2. **WHOIS** (keyless) for TLDs with no RDAP server. domainscout queries the
+     registry's WHOIS directly and classifies the response — not-found →
+     `available`, registration metadata → `taken`, reserved phrases → `reserved`,
+     anything ambiguous stays `can't check`. This now resolves most ccTLDs
+     (`.co`, `.gg`, `.us`, `.ca`, `.so`, …) that previously read as `can't check`.
+  3. **Fastly Domain Research** (optional, keyed) — a universal availability API
+     that fills any TLD the keyless layers left as `can't check`/`error`. Set
+     `DOMAINSCOUT_FASTLY_KEY` (a Fastly API token) to enable it; without the
+     token, domainscout just uses RDAP + WHOIS. It only fills gaps — never
+     overriding a confident RDAP/WHOIS verdict — and any failure is fail-soft (no
+     signal). (This is the successor to the now-deprecated Domainr API, which
+     Fastly acquired.)
 - **Price** comes from **Porkbun's** public pricing list (first-year
   registration price, USD). It is fetched once and cached locally for 24h, so
   the first run is slow (~15s) but every run after is sub-second.
@@ -95,9 +111,10 @@ always override the saved defaults for a single run.
 
 | Marker        | Meaning                                                              |
 | ------------- | ------------------------------------------------------------------- |
-| `available`   | RDAP says the domain is unregistered.                               |
-| `can't check` | No working RDAP server for this TLD — availability is unknown. The price is still shown. |
-| `error`       | The RDAP check failed (timeout / rate-limit / server error). Never means "taken". |
+| `available`   | RDAP or WHOIS says the domain is unregistered.                      |
+| `reserved`    | WHOIS reports the name as registry-reserved/blocked — not freely registrable. |
+| `can't check` | No layer returned a confident signal for this TLD — availability is unknown. The price is still shown. |
+| `error`       | The availability check failed (timeout / rate-limit / server error). Never means "taken". |
 | `n/a` (price) | The domain is available but the price source has no entry for it.    |
 
 Extensions are never silently dropped on failure — they appear with a marker so
@@ -105,10 +122,14 @@ you don't lose an option.
 
 ## Coverage & caveats
 
-- **Bundled extensions:** `com net org io ai dev app xyz co me tv sh gg uk`.
-  Of these, `.co`, `.me`, and `.gg` have no working public RDAP server, so they
-  ship as **`can't check`** (price shown, availability unknown) rather than
-  guessing — go confirm those manually.
+- **Bundled extensions** (34): `com net org io ai dev app xyz co me tv sh gg uk
+  info biz tech cloud site online store shop blog design media so us ca eu de fr
+  nl es it`. The ones without a public RDAP server (e.g. `.co`, `.gg`, `.us`,
+  `.ca`) are now resolved keylessly over WHOIS instead of showing `can't check`.
+  A TLD that no layer can confidently resolve still ships as **`can't check`**
+  (price shown, availability unknown) rather than guessing — set
+  `DOMAINSCOUT_FASTLY_KEY` for the optional Fastly Domain Research backstop to
+  close most of those gaps.
 - **Prices are Porkbun's retail rates**, not a market minimum. Treat them as a
   ballpark for the first-year cost.
 - A `404` during a new-gTLD sunrise/landrush can read as `available` while

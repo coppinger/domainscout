@@ -1,7 +1,7 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
 import net from 'node:net';
-import { classifyDomain, whoisQuery, verifyAvailable } from '../src/whois.js';
+import { classifyDomain, whoisQuery, verifyAvailable, classifyAvailability } from '../src/whois.js';
 
 // ── classifyDomain (pure) ─────────────────────────────────────────────────────
 
@@ -42,6 +42,15 @@ test('classifyDomain: a registered domain with a rights-reserved footer stays re
 test('classifyDomain: empty / unrecognized -> unknown', () => {
   assert.equal(classifyDomain(''), 'unknown');
   assert.equal(classifyDomain('something totally unexpected'), 'unknown');
+});
+
+test('classifyDomain: registries without a "Domain Name:" line still detect registration', () => {
+  // CIDR (.gg) style — no "Domain Name:" echo, just status prose.
+  assert.equal(classifyDomain('Domain:\n   nic.gg\nRegistered on 24th April 1997\n'), 'registered');
+  assert.equal(classifyDomain('Registration status:\n   Registered until cancelled\n'), 'registered');
+  // DENIC (.de) terse status.
+  assert.equal(classifyDomain('Domain: example.de\nStatus: connect\n'), 'registered');
+  assert.equal(classifyDomain('Status: free\n'), 'free');
 });
 
 // ── whoisQuery (real sockets against a local fake server) ─────────────────────
@@ -117,4 +126,57 @@ test('verifyAvailable: no WHOIS server known -> stays available', async () => {
   // nothing reachable, so the RDAP verdict stands.
   const r = await verifyAvailable('foo', 'zz', {}, { port: 1, ms: 1000 });
   assert.equal(r, 'available');
+});
+
+// ── classifyAvailability (WHOIS as a PRIMARY source for RDAP-less TLDs) ────────
+
+test('classifyAvailability: free WHOIS -> available', async () => {
+  await withServer(() => 'The queried object does not exist: DOMAIN NOT FOUND', (port) =>
+    classifyAvailability('openname', 'co', { co: '127.0.0.1' }, { port }).then((r) =>
+      assert.equal(r, 'available'),
+    ),
+  );
+});
+
+test('classifyAvailability: registered WHOIS -> taken', async () => {
+  const reg = 'Domain Name: GOOGLE.CO\nDomain Status: clientTransferProhibited\nCreation Date: 1999-09-13\n';
+  await withServer(() => reg, (port) =>
+    classifyAvailability('google', 'co', { co: '127.0.0.1' }, { port }).then((r) =>
+      assert.equal(r, 'taken'),
+    ),
+  );
+});
+
+test('classifyAvailability: .gg-style registration prose -> taken', async () => {
+  await withServer(() => 'Domain:\n  nic.gg\nRegistered on 24th April 1997\n', (port) =>
+    classifyAvailability('nic', 'gg', { gg: '127.0.0.1' }, { port }).then((r) =>
+      assert.equal(r, 'taken'),
+    ),
+  );
+});
+
+test('classifyAvailability: reserved WHOIS -> reserved', async () => {
+  await withServer(() => NIC_TV_RESERVED, (port) =>
+    classifyAvailability('mahi', 'co', { co: '127.0.0.1' }, { port }).then((r) =>
+      assert.equal(r, 'reserved'),
+    ),
+  );
+});
+
+test('classifyAvailability: ambiguous WHOIS -> unsupported (never a guess)', async () => {
+  await withServer(() => 'Status: ok\nsome registry blurb', (port) =>
+    classifyAvailability('foo', 'it', { it: '127.0.0.1' }, { port }).then((r) =>
+      assert.equal(r, 'unsupported'),
+    ),
+  );
+});
+
+test('classifyAvailability: WHOIS unreachable -> unsupported (failure never reads as taken)', async () => {
+  const r = await classifyAvailability('foo', 'co', { co: '127.0.0.1' }, { port: 1, ms: 1000 });
+  assert.equal(r, 'unsupported');
+});
+
+test('classifyAvailability: no WHOIS server known -> unsupported', async () => {
+  const r = await classifyAvailability('foo', 'zz', {}, { port: 1, ms: 1000 });
+  assert.equal(r, 'unsupported');
 });

@@ -7,8 +7,10 @@
 //
 // Each candidate base is VERIFIED live: it must answer a domain query with a
 // clean RDAP status (200 or 404). A TLD with no working base is written as null
-// so the CLI ships it as 'unsupported' (price-only) — never implying
-// available/taken. This is exactly the spec's coverage-risk safety net.
+// — at RUNTIME the CLI then resolves it via WHOIS-primary (and the optional
+// Fastly backstop) rather than guessing; only if those also can't tell does it
+// show as 'unsupported'. So a null here is a "no bundled RDAP server" marker, not
+// a dead end. This is the spec's coverage-risk safety net, widened by WHOIS.
 import { writeFile, mkdir } from 'node:fs/promises';
 import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
@@ -19,9 +21,19 @@ const BUILD_UA = 'domainscout-build/0.x';
 
 const BOOTSTRAP_URL = 'https://data.iana.org/rdap/dns.json';
 
+// Broad default set. gTLDs resolve their RDAP base from the IANA bootstrap;
+// ccTLDs without RDAP ship as null and are resolved at runtime by WHOIS-primary
+// (+ optional Fastly backstop), so it's safe to bundle them generously.
 const STARTER_TLDS = [
-  'com', 'net', 'org', 'io', 'ai', 'dev', 'app',
-  'xyz', 'co', 'me', 'tv', 'sh', 'gg', 'uk',
+  // Classic gTLDs
+  'com', 'net', 'org', 'info', 'biz',
+  // Tech / startup gTLDs
+  'io', 'ai', 'dev', 'app', 'xyz', 'tech', 'cloud', 'co',
+  // Product / content gTLDs
+  'site', 'online', 'store', 'shop', 'blog', 'design', 'media',
+  // Popular ccTLDs (several are RDAP-less -> WHOIS-primary)
+  'me', 'tv', 'sh', 'gg', 'so', 'us', 'uk', 'ca', 'eu',
+  'de', 'fr', 'nl', 'es', 'it',
 ];
 
 // Fallback RDAP bases for ccTLDs that are not in the IANA bootstrap. Tried in
@@ -32,7 +44,7 @@ const MANUAL_CANDIDATES = {
   sh: ['https://rdap.identitydigital.services/rdap/'],
   ai: ['https://rdap.identitydigital.services/rdap/'],
   co: ['https://rdap.nic.co/', 'https://rdap.identitydigital.services/rdap/'],
-  me: ['https://rdap.nic.me/'],
+  me: ['https://rdap.identitydigital.services/rdap/', 'https://rdap.nic.me/'],
   gg: ['https://rdap.channelisles.net/rdap/'],
 };
 

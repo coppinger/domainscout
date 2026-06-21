@@ -13,8 +13,9 @@ process.env.HOME = home;
 delete process.env.DOMAINSCOUT_API_KEY;
 const cfgFile = join(home, '.config', 'domainscout', 'config.json');
 
-const { loadConfig, saveConfig, resolveEffectiveTlds, categorizeTlds, resolveOutputDefaults } =
+const { loadConfig, saveConfig, loadFastlyKey, resolveEffectiveTlds, categorizeTlds, resolveOutputDefaults } =
   await import('../src/config.js');
+delete process.env.DOMAINSCOUT_FASTLY_KEY;
 
 const writeCfg = (obj) => {
   rmSync(join(home, '.config'), { recursive: true, force: true });
@@ -105,6 +106,27 @@ test('saveConfig: disjoint namespaces round-trip without clobbering', async () =
   assert.equal(raw.apiKey, 'k');
   assert.deepEqual(raw.tldOverrides, { disabled: ['io'], custom: {} });
   assert.deepEqual(raw.output, { json: true });
+});
+
+// ── loadFastlyKey (ENV-ONLY — never read from / written to config.json) ───────
+
+test('loadFastlyKey: reads the env var only; the config file is ignored', async () => {
+  // A stray token on disk must NOT be honored — the backstop key is env-only.
+  rmSync(join(home, '.config'), { recursive: true, force: true });
+  await saveConfig({ fastly: { key: 'from-config' } });
+  assert.equal(await loadFastlyKey(), null);
+
+  process.env.DOMAINSCOUT_FASTLY_KEY = 'from-env';
+  try {
+    assert.equal(await loadFastlyKey(), 'from-env');
+  } finally {
+    delete process.env.DOMAINSCOUT_FASTLY_KEY;
+  }
+});
+
+test('loadFastlyKey: null when the env var is unset', async () => {
+  delete process.env.DOMAINSCOUT_FASTLY_KEY;
+  assert.equal(await loadFastlyKey(), null);
 });
 
 // ── resolveOutputDefaults ─────────────────────────────────────────────────────

@@ -6,10 +6,11 @@ import { readFile } from 'node:fs/promises';
 
 import { pool } from '../src/pool.js';
 import { checkAvailability } from '../src/rdap.js';
-import { verifyAvailable } from '../src/whois.js';
+import { verifyAvailable, classifyAvailability } from '../src/whois.js';
+import { backfill } from '../src/fastly.js';
 import { loadPriceMap } from '../src/price.js';
 import { renderTable, toJson, deriveStatus } from '../src/render.js';
-import { loadKey, runSetup, loadConfig, resolveEffectiveTlds, resolveOutputDefaults } from '../src/config.js';
+import { loadKey, loadFastlyKey, runSetup, loadConfig, resolveEffectiveTlds, resolveOutputDefaults } from '../src/config.js';
 import { runConfigMenu } from '../src/config-menu.js';
 import { runAdd } from '../src/add-tld.js';
 
@@ -36,7 +37,11 @@ function usage() {
   --no-color   plain table (overrides config)
   add          add a custom TLD; omit the URL to let Claude find the RDAP server
   setup        store an API key (dormant; Porkbun pricing is keyless)
-  config       interactive menu: TLD set, output defaults, behind-the-scenes view`);
+  config       interactive menu: TLD set, output defaults, behind-the-scenes view
+
+  Availability uses RDAP, then WHOIS for TLDs without an RDAP server. Set
+  DOMAINSCOUT_FASTLY_KEY (a Fastly Domain Research API token) to add a universal
+  backstop for registries WHOIS can't resolve (e.g. .es/.eu/.it).`);
 }
 
 async function loadTlds() {
@@ -131,25 +136,44 @@ async function main() {
   // confident signal. Opt out with DOMAINSCOUT_NO_WHOIS for a pure-RDAP run.
   const noWhois = Boolean(process.env.DOMAINSCOUT_NO_WHOIS);
   const whoisMap = noWhois ? {} : await loadWhois();
+  const fastlyKey = await loadFastlyKey();
 
-  // Availability (RDAP, per-TLD pool) and price (one bulk fetch) are independent,
-  // so run them concurrently and wait for both — wall time is the slower of the
-  // two, not their sum. The worker NEVER throws (it always returns a result), so
-  // the pool can't stall, and loadPriceMap never rejects.
+  // Availability (RDAP/WHOIS, per-TLD pool) and price (one bulk fetch) are
+  // independent, so run them concurrently and wait for both — wall time is the
+  // slower of the two, not their sum. The worker NEVER throws (it always returns
+  // a result), so the pool can't stall, and loadPriceMap never rejects.
+  //
+  // Per-TLD source cascade (each layer emits a verdict only on a confident
+  // signal; ambiguity/failure -> 'unsupported'/'error', never a guess):
+  //   1. RDAP        — when a base exists; an 'available' is WHOIS-refined down.
+  //   2. WHOIS-primary — when there's no RDAP base, classify WHOIS outright
+  //                      (free->available / registered->taken / reserved), else
+  //                      'unsupported'. The Fastly backstop fills what's left.
   const [availability, priceMap] = await Promise.all([
     pool(tlds, POOL_SIZE, async (tld) => {
       const base = tldMap[tld];
-      // No bundled RDAP base -> can't check availability (never guess taken/available).
-      if (!base) return { tld, availability: 'unsupported' };
-      let availability = await checkAvailability(normalized, tld, base);
-      // Only an RDAP 'available' needs the WHOIS reserved/premium cross-check.
-      if (availability === 'available' && !noWhois) {
-        availability = await verifyAvailable(normalized, tld, whoisMap);
+      if (base) {
+        let availability = await checkAvailability(normalized, tld, base);
+        // Only an RDAP 'available' needs the WHOIS reserved/premium cross-check.
+        if (availability === 'available' && !noWhois) {
+          availability = await verifyAvailable(normalized, tld, whoisMap);
+        }
+        return { tld, availability };
       }
+      // No RDAP base: use WHOIS as the primary signal (opt-out -> 'unsupported').
+      const availability = noWhois
+        ? 'unsupported'
+        : await classifyAvailability(normalized, tld, whoisMap);
       return { tld, availability };
     }),
     loadPriceMap(),
   ]);
+
+  // 3. Fastly backstop (keyed): resolve any TLD the keyless layers left as
+  //    'unsupported'/'error' via the Fastly Domain Research API. The gap-set and
+  //    the fill-only/never-override rule live in backfill() next to the source;
+  //    here we just hand it the rows. No-op (no requests) without a key.
+  await backfill(availability, normalized, fastlyKey, { concurrency: POOL_SIZE });
 
   // Merge the two independent results into one row per TLD. deriveStatus owns the
   // one derived status (available + no price -> no-price); reserved/taken/error/

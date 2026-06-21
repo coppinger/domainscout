@@ -48,6 +48,16 @@ export async function loadKey() {
   }
 }
 
+// Fastly Domain Research API token — the universal availability backstop (the
+// successor to the deprecated Domainr API). ENV-ONLY by design: it is never
+// written to config.json (unlike the dormant price `apiKey`), so a secret stays
+// in the environment where the user controls its lifetime. Returns null when
+// unset, in which case the backstop is skipped and the run uses RDAP + WHOIS
+// only. `config` surfaces whether it's set but cannot store it.
+export async function loadFastlyKey() {
+  return process.env.DOMAINSCOUT_FASTLY_KEY || null;
+}
+
 // Interactive setup. Because the default source is keyless, the key is optional
 // here; the prompt + env-var/config mechanism is in place for keyed providers.
 export async function runSetup() {
