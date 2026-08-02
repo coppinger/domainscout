@@ -173,6 +173,26 @@ export function resolveEffectiveTlds(bundled, overrides = DEFAULT_TLD_OVERRIDES)
   return eff;
 }
 
+// Resolve ONE explicitly-requested TLD (`domainscout myidea.com`) to the base a
+// run should use. Same precedence as resolveEffectiveTlds — custom overrides
+// bundled — but WITHOUT the disable step: naming an extension outright is a
+// stronger signal of intent than having switched it off for the default sweep,
+// so it's checked anyway (bin surfaces that it was disabled). An unknown TLD
+// resolves to a null base, which is the existing "no RDAP server" path
+// (WHOIS-primary, then the backstop, else "can't check") — never a guess.
+// -> { base: string|null, known: boolean, disabled: boolean, custom: boolean }
+export function resolveTldBase(bundled, overrides = DEFAULT_TLD_OVERRIDES, tld) {
+  const custom = overrides.custom ?? {};
+  const isCustom = Object.prototype.hasOwnProperty.call(custom, tld);
+  const isBundled = Object.prototype.hasOwnProperty.call(bundled, tld);
+  return {
+    base: isCustom ? custom[tld] : isBundled ? bundled[tld] : null,
+    known: isCustom || isBundled,
+    disabled: (overrides.disabled ?? []).includes(tld),
+    custom: isCustom,
+  };
+}
+
 // Thin accessor — config.output is already fully populated by loadConfig().
 export function resolveOutputDefaults(config) {
   return config.output;

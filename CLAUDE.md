@@ -12,7 +12,8 @@ calls registry APIs directly.
 ## Commands
 
 ```sh
-node bin/domainscout.js <name>          # run locally (no install)
+node bin/domainscout.js <name>          # run locally (no install) — sweeps every enabled TLD
+node bin/domainscout.js <name>.<tld>    # single-TLD mode: check just that extension
 node bin/domainscout.js <name> --json   # machine-readable: ALL statuses, not just available
                                         # --no-json / --color / --no-color override config defaults per run
 node bin/domainscout.js config          # interactive arrow-key menu (TLD set, output defaults, transparency)
@@ -67,6 +68,27 @@ Before the lookups, `bin/` calls `loadConfig()` and `resolveEffectiveTlds()`
 and `resolveOutputDefaults()` to pick display defaults (CLI flags override per
 run). The pool/price/merge code is unchanged by this — it just consumes the
 *effective* map.
+
+## Sweep vs. single-TLD mode
+
+The one positional argument goes through `parseQuery()` (`src/query.js`, pure +
+total): a bare name (`myidea`) sweeps the effective TLD set; `name.tld`
+(`myidea.com`, `myidea.co.uk`) narrows the run to that ONE extension. Everything
+downstream (pool, cascade, price merge, render) is mode-agnostic — single-TLD
+mode just hands the pool a one-entry map. Three deliberate behaviors:
+
+- **The map entry comes from `resolveTldBase()`, not `resolveEffectiveTlds()`** —
+  same custom-over-bundled precedence, but *without* the disable step: naming an
+  extension outright beats having switched it off for the default sweep. `bin/`
+  prints a stderr note when it checks a disabled TLD so the override is visible.
+- **An unknown TLD is not an error.** It resolves to a `null` base, i.e. the
+  existing no-RDAP path (WHOIS-primary → Fastly backstop → `unsupported`), so
+  `myidea.day` still gets a real answer. Only when nothing resolves it does
+  `bin/` point at `domainscout add <tld>`.
+- **The render hide-toggles are forced on** in single-TLD mode. `showTaken` &c.
+  exist to keep a 30-row sweep readable; asking about one domain means asking for
+  its verdict whatever it is (otherwise `domainscout google.com` would print "no
+  available extensions found").
 
 ## User config & the `config` menu
 

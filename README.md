@@ -36,6 +36,7 @@ npm link        # or: node bin/domainscout.js <name>
 
 ```sh
 domainscout <name>          # check one name across every bundled extension
+domainscout <name>.<tld>    # check just that one extension, e.g. myidea.com
 domainscout <name> --json   # machine-readable output (all statuses)
 domainscout <name> --no-json # force the table when JSON is your default
 domainscout <name> --color  # / --no-color: override the configured color default
@@ -45,8 +46,14 @@ domainscout config          # interactive menu: TLD set, output defaults, transp
 domainscout setup           # optional: store an API key for a keyed price source
 ```
 
-`<name>` is the bare name with no extension (e.g. `myidea`, not `myidea.com`).
-Confirmed-taken extensions are hidden — the point is spotting open names fast.
+Give a bare name (`domainscout myidea`) to sweep every enabled extension;
+confirmed-taken ones are hidden — the point is spotting open names fast.
+
+Add the extension (`domainscout myidea.com`) to check just that one domain. The
+row is always shown, taken or not, and asking for an extension you've disabled in
+`config` checks it anyway (it says so). Extensions that aren't in the bundled set
+are still attempted via WHOIS; if nothing can resolve one, domainscout points you
+at `domainscout add <tld>` instead of guessing.
 
 ## Configuration
 

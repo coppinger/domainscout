@@ -10,9 +10,10 @@ import { verifyAvailable, classifyAvailability } from '../src/whois.js';
 import { backfill } from '../src/fastly.js';
 import { loadPriceMap } from '../src/price.js';
 import { renderTable, toJson, deriveStatus } from '../src/render.js';
-import { loadKey, loadFastlyKey, runSetup, loadConfig, resolveEffectiveTlds, resolveOutputDefaults } from '../src/config.js';
+import { loadKey, loadFastlyKey, runSetup, loadConfig, resolveEffectiveTlds, resolveTldBase, resolveOutputDefaults } from '../src/config.js';
 import { runConfigMenu } from '../src/config-menu.js';
 import { runAdd } from '../src/add-tld.js';
+import { parseQuery } from '../src/query.js';
 
 const POOL_SIZE = 8; // fixed concurrency — fast while spreading load across registries
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -25,12 +26,14 @@ const WHOIS_PATH = join(__dirname, '..', 'data', 'whois.json');
 const PROVIDER_NEEDS_KEY = false;
 
 function usage() {
-  console.error(`Usage: domainscout <name> [--json|--no-json] [--color|--no-color]
+  console.error(`Usage: domainscout <name>[.tld] [--json|--no-json] [--color|--no-color]
        domainscout add <tld> [rdapBaseUrl]
        domainscout setup
        domainscout config
 
-  <name>       project-name candidate to check across extensions (no dots)
+  <name>       project-name candidate to check across every enabled extension
+  <name>.<tld> check that ONE extension only, e.g. "myidea.com" (always shown,
+               even when taken — and even if that TLD is disabled in config)
   --json       machine-readable output (overrides the configured default)
   --no-json    force the table even when JSON is the configured default
   --color      colorize the table (overrides config)
@@ -101,16 +104,18 @@ async function main() {
     process.exit(2);
   }
 
-  const name = positionals[0];
-  if (!name) {
+  if (!positionals[0]) {
     usage();
     process.exit(2);
   }
-  if (name.includes('.')) {
-    console.error('Provide just the name without an extension, e.g. "myidea" not "myidea.com".');
+  // "myidea" -> sweep every effective TLD; "myidea.com" -> that one extension.
+  const query = parseQuery(positionals[0]);
+  if (!query.ok) {
+    console.error(query.message);
     process.exit(2);
   }
-  const normalized = name.toLowerCase();
+  const normalized = query.name;
+  const onlyTld = query.tld; // string | null
 
   // Provider-conditional key gate. Keyless Porkbun never blocks; the read still
   // honors the env-var/config mechanism so a keyed provider would Just Work.
@@ -121,13 +126,33 @@ async function main() {
     process.exit(1);
   }
 
-  // Effective TLD set = bundled map with the user's override layer applied
-  // (disabled removed, custom added). Bundled data/tlds.json is never mutated.
-  const tldMap = resolveEffectiveTlds(await loadTlds(), config.tldOverrides);
+  // Effective TLD set. Sweep mode = the bundled map with the user's override
+  // layer applied (disabled removed, custom added); bundled data/tlds.json is
+  // never mutated. Single-TLD mode narrows the run to exactly the requested
+  // extension — resolveTldBase keeps the custom-over-bundled precedence but
+  // ignores the disabled list (an explicit ask beats a default-sweep opt-out),
+  // and an unknown TLD resolves to a null base, i.e. the ordinary
+  // WHOIS-primary/backstop path rather than an error.
+  const bundled = await loadTlds();
+  let tldMap;
+  let single = null;
+  if (onlyTld) {
+    single = resolveTldBase(bundled, config.tldOverrides, onlyTld);
+    tldMap = { [onlyTld]: single.base };
+  } else {
+    tldMap = resolveEffectiveTlds(bundled, config.tldOverrides);
+  }
   const tlds = Object.keys(tldMap);
   if (tlds.length === 0) {
     console.error('All TLDs are disabled — run `domainscout config` to enable some.');
     process.exit(2);
+  }
+
+  // Transparency: say when we're checking something the config had switched off,
+  // rather than silently honoring or silently ignoring the disable. stderr keeps
+  // stdout clean for `--json` consumers.
+  if (single?.disabled) {
+    console.error(`Note: .${onlyTld} is disabled in your config — checking it anyway because you asked for it.`);
   }
 
   // WHOIS cross-check: RDAP's 404 ('available') cannot see reserved/premium
@@ -192,15 +217,25 @@ async function main() {
     (values.color === true ? true : values['no-color'] === true ? false : od.color) &&
     Boolean(process.stdout.isTTY);
 
+  // Asking for one extension means asking for its verdict whatever it is, so the
+  // hide-toggles (which exist to keep a 30-TLD sweep readable) are overridden —
+  // otherwise `domainscout google.com` would print "no available extensions".
   const out = useJson
     ? toJson(normalized, rows)
     : renderTable(normalized, rows, {
-        showTaken: od.showTaken,
-        showError: od.showError,
-        showUnsupported: od.showUnsupported,
+        showTaken: single ? true : od.showTaken,
+        showError: single ? true : od.showError,
+        showUnsupported: single ? true : od.showUnsupported,
         color: useColor,
       });
   console.log(out);
+
+  // An unknown extension that no source could resolve is the one case worth a
+  // pointer: adding it stores a verified RDAP base for next time.
+  if (single && !single.known && rows[0]?.status === 'unsupported') {
+    console.error(`\n.${onlyTld} isn't in the bundled TLD set and no source could resolve it.`);
+    console.error(`Add it (Claude finds + verifies the RDAP server) with:  domainscout add ${onlyTld}`);
+  }
 }
 
 main().catch((err) => {
