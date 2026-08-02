@@ -26,10 +26,10 @@ const WHOIS_PATH = join(__dirname, '..', 'data', 'whois.json');
 const PROVIDER_NEEDS_KEY = false;
 
 function usage() {
-  console.error(`Usage: domainscout <name>[.tld] [--json|--no-json] [--color|--no-color]
-       domainscout add <tld> [rdapBaseUrl]
-       domainscout setup
-       domainscout config
+  console.error(`Usage: ds <name>[.tld] [--json|--no-json] [--color|--no-color]
+       ds add <tld> [rdapBaseUrl]
+       ds setup
+       ds config
 
   <name>       project-name candidate to check across every enabled extension
   <name>.<tld> check that ONE extension only, e.g. "myidea.com" (always shown,
@@ -41,6 +41,8 @@ function usage() {
   add          add a custom TLD; omit the URL to let Claude find the RDAP server
   setup        store an API key (dormant; Porkbun pricing is keyless)
   config       interactive menu: TLD set, output defaults, behind-the-scenes view
+
+  Installed as both "ds" and "domainscout" — the two are interchangeable.
 
   Availability uses RDAP, then WHOIS for TLDs without an RDAP server. Set
   DOMAINSCOUT_FASTLY_KEY (a Fastly Domain Research API token) to add a universal
@@ -122,7 +124,7 @@ async function main() {
   const config = await loadConfig();
   const apiKey = await loadKey();
   if (PROVIDER_NEEDS_KEY && !apiKey) {
-    console.error('No API key found. Run: domainscout setup');
+    console.error('No API key found. Run: ds setup');
     process.exit(1);
   }
 
@@ -144,7 +146,7 @@ async function main() {
   }
   const tlds = Object.keys(tldMap);
   if (tlds.length === 0) {
-    console.error('All TLDs are disabled — run `domainscout config` to enable some.');
+    console.error('All TLDs are disabled — run `ds config` to enable some.');
     process.exit(2);
   }
 
@@ -234,7 +236,7 @@ async function main() {
   // pointer: adding it stores a verified RDAP base for next time.
   if (single && !single.known && rows[0]?.status === 'unsupported') {
     console.error(`\n.${onlyTld} isn't in the bundled TLD set and no source could resolve it.`);
-    console.error(`Add it (Claude finds + verifies the RDAP server) with:  domainscout add ${onlyTld}`);
+    console.error(`Add it (Claude finds + verifies the RDAP server) with:  ds add ${onlyTld}`);
   }
 }
 

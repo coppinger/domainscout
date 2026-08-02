@@ -37,7 +37,7 @@ async function persist(tld, base) {
 export async function runAdd(argv, { bundledTlds = {} } = {}) {
   const tld = (argv[0] ?? '').trim().toLowerCase().replace(/^\./, '');
   if (!TLD_RE.test(tld)) {
-    console.error('Usage: domainscout add <tld> [rdapBaseUrl]');
+    console.error('Usage: ds add <tld> [rdapBaseUrl]');
     console.error('  <tld>  bare extension, no dot, e.g. "tv" or "ai"');
     console.error('  leave the URL off to have Claude find the RDAP server (needs ANTHROPIC_API_KEY)');
     process.exit(2);
@@ -90,12 +90,12 @@ export async function runAdd(argv, { bundledTlds = {} } = {}) {
     } else if (result.reason === 'no-key') {
       console.log(`.${tld} isn't in the IANA bootstrap and no ANTHROPIC_API_KEY is set — adding it as "can't check".`);
       console.log('Set ANTHROPIC_API_KEY to have Claude find it, or pass the RDAP base URL explicitly:');
-      console.log(`  domainscout add ${tld} https://rdap.example/`);
+      console.log(`  ds add ${tld} https://rdap.example/`);
       base = null;
     } else if (result.reason === 'unverified') {
       const guess = result.candidates?.[0]?.rdapBase;
       console.log(`Claude suggested a server but it did not verify as authoritative — adding .${tld} as "can't check" to stay safe.`);
-      if (guess) console.log(`(unverified guess: ${guess} — pass it explicitly if you trust it: domainscout add ${tld} <url>)`);
+      if (guess) console.log(`(unverified guess: ${guess} — pass it explicitly if you trust it: ds add ${tld} <url>)`);
       base = null;
     } else {
       const why = result.reason === 'request-failed' ? (result.error?.message ?? 'request failed') : result.reason;
@@ -110,7 +110,7 @@ export async function runAdd(argv, { bundledTlds = {} } = {}) {
     console.log(`\nAdded .${tld}. It will be checked on your next run.`);
   } else {
     console.log(`\nAdded .${tld} as "can't check" (no verified RDAP base). It shows as "can't check" until you set one:`);
-    console.log(`  domainscout add ${tld} https://rdap.example/`);
+    console.log(`  ds add ${tld} https://rdap.example/`);
   }
   console.log(`Saved to ${CONFIG_FILE}.`);
 }

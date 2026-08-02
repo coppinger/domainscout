@@ -5,7 +5,7 @@ session. Type one candidate name and instantly see which extensions are open,
 each with its first-year registration price, in a clean terminal table.
 
 ```
-$ domainscout quillstride
+$ ds quillstride
 DOMAIN           AVAILABILITY   PRICE
 quillstride.ai   available     $82.70
 quillstride.app  available     $10.81
@@ -32,32 +32,35 @@ git clone <repo> && cd domainscout
 npm link        # or: node bin/domainscout.js <name>
 ```
 
+`npm link` installs two names for the same command: **`ds`** (what the examples
+below use) and `domainscout`. They're interchangeable.
+
 ## Usage
 
 ```sh
-domainscout <name>          # check one name across every bundled extension
-domainscout <name>.<tld>    # check just that one extension, e.g. myidea.com
-domainscout <name> --json   # machine-readable output (all statuses)
-domainscout <name> --no-json # force the table when JSON is your default
-domainscout <name> --color  # / --no-color: override the configured color default
-domainscout add <tld>       # add a custom TLD; Claude finds + verifies its RDAP server
-domainscout add <tld> <url> # ...or give the RDAP base URL yourself
-domainscout config          # interactive menu: TLD set, output defaults, transparency view
-domainscout setup           # optional: store an API key for a keyed price source
+ds <name>          # check one name across every bundled extension
+ds <name>.<tld>    # check just that one extension, e.g. myidea.com
+ds <name> --json   # machine-readable output (all statuses)
+ds <name> --no-json # force the table when JSON is your default
+ds <name> --color  # / --no-color: override the configured color default
+ds add <tld>       # add a custom TLD; Claude finds + verifies its RDAP server
+ds add <tld> <url> # ...or give the RDAP base URL yourself
+ds config          # interactive menu: TLD set, output defaults, transparency view
+ds setup           # optional: store an API key for a keyed price source
 ```
 
-Give a bare name (`domainscout myidea`) to sweep every enabled extension;
+Give a bare name (`ds myidea`) to sweep every enabled extension;
 confirmed-taken ones are hidden — the point is spotting open names fast.
 
-Add the extension (`domainscout myidea.com`) to check just that one domain. The
+Add the extension (`ds myidea.com`) to check just that one domain. The
 row is always shown, taken or not, and asking for an extension you've disabled in
 `config` checks it anyway (it says so). Extensions that aren't in the bundled set
 are still attempted via WHOIS; if nothing can resolve one, domainscout points you
-at `domainscout add <tld>` instead of guessing.
+at `ds add <tld>` instead of guessing.
 
 ## Configuration
 
-`domainscout config` opens an interactive, arrow-key menu (no dependencies) to
+`ds config` opens an interactive, arrow-key menu (no dependencies) to
 tailor a run. Settings are stored in `~/.config/domainscout/config.json` and
 layered over the bundled defaults — the generated `data/tlds.json` is never
 touched. Explicit CLI flags (`--json`, `--no-json`, `--color`, `--no-color`)
@@ -75,15 +78,15 @@ always override the saved defaults for a single run.
   `DOMAINSCOUT_AI_MODEL` to pick a different fallback model (default
   `claude-haiku-4-5`; e.g. `claude-opus-4-8` is more capable).
 
-  Prefer one command? `domainscout add day` does the same from the shell —
+  Prefer one command? `ds add day` does the same from the shell —
   bootstrap first, Claude as fallback — or pass the base URL yourself with
-  `domainscout add day https://pubapi.registry.google/rdap/`. Either way the
+  `ds add day https://pubapi.registry.google/rdap/`. Either way the
   verified-or-"can't check" rule above still holds.
 - **Output defaults** — default to JSON, colorize the table, and choose whether
   `taken` / `error` / `can't check` rows appear (`available` is always shown).
 - **Behind the scenes** — a read-only view of the effective set: which TLDs will
   actually be checked (RDAP base present), which can't be (no RDAP base), and
-  which you've disabled. Piping `domainscout config` to a non-terminal prints
+  which you've disabled. Piping `ds config` to a non-terminal prints
   this view directly.
 
 ## How it works

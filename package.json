@@ -4,7 +4,8 @@
   "description": "CLI to check domain name availability and first-year registration price across extensions",
   "type": "module",
   "bin": {
-    "domainscout": "./bin/domainscout.js"
+    "domainscout": "./bin/domainscout.js",
+    "ds": "./bin/domainscout.js"
   },
   "engines": {
     "node": ">=26"

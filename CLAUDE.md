@@ -20,7 +20,8 @@ node bin/domainscout.js config          # interactive arrow-key menu (TLD set, o
 node bin/domainscout.js add <tld> [url] # add a custom TLD; omit url to let Claude find + verify the RDAP base
 node bin/domainscout.js setup           # interactive API-key prompt (dormant — see below)
 npm run build                           # regenerate data/tlds.json + data/whois.json (live, ~slow)
-npm link                                # expose the `domainscout` bin globally
+npm link                                # expose the bin globally as BOTH `ds` and `domainscout`
+                                        # (same entry file; user-facing help text says `ds`)
 npm test                                # offline test suite (node:test, mocked fetch + local sockets)
 npm run test:live                       # adds opt-in real-network checks (DOMAINSCOUT_LIVE=1)
 ```
