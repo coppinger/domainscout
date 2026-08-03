@@ -6,8 +6,12 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 A zero-dependency Node CLI (ESM, Node >= 26) that checks one bare name across a
 bundled set of TLDs and prints an aligned table of available extensions with
-first-year registration prices. No build step for runtime, no server — `bin/`
-calls registry APIs directly.
+first-year registration prices. No build step for runtime — `bin/` calls
+registry APIs directly.
+
+`web/` is a Next.js frontend over the same engine (see "The web app" below). It
+is a separate npm project with its own dependencies; the CLI itself stays
+zero-dependency and `files: ["bin","src","data"]` keeps `web/` out of any publish.
 
 ## Commands
 
@@ -24,23 +28,39 @@ npm link                                # expose the bin globally as BOTH `ds` a
                                         # (same entry file; user-facing help text says `ds`)
 npm test                                # offline test suite (node:test, mocked fetch + local sockets)
 npm run test:live                       # adds opt-in real-network checks (DOMAINSCOUT_LIVE=1)
+
+cd web && npm install                   # the frontend is a SEPARATE npm project
+cd web && portless run npm run dev      # -> https://web.localhost
+cd web && npm run build                 # production build (also typechecks)
+cd web && npm run lint
 ```
 
 Tests live in `test/` and use the built-in `node:test` runner (no dev deps).
 `npm test` is fully offline/deterministic (global `fetch` stubbed; WHOIS tested
 against an ephemeral local `net` server). `npm run test:live` additionally runs
 `test/live.test.js`, which hits real RDAP/WHOIS — including the `mahi.tv`
-reserved-name regression. There is **no linter**. For a quick manual smoke,
+reserved-name regression. `test/scout.test.js` pins the cascade's layer ordering
+(it was untestable while it lived inline in `bin/`, which exports nothing).
+There is **no linter** for the CLI; `web/` has eslint. For a quick manual smoke,
 run the CLI against a known-taken name (e.g. `google`) and a likely-free one.
 
 ## Data flow
 
-`bin/domainscout.js` is the orchestrator. Per invocation it runs two independent
-lookups concurrently via `Promise.all` (wall time = the slower one, not the sum):
+**`src/scout.js` owns the availability cascade** and is the shared core: `bin/`
+and the web app are both thin shells over it. It exports `checkOne` (the
+per-TLD cascade), `sweep` (fan-out + Fastly backfill, with an `onAvailability`
+callback so a caller can stream results as they land) and `mergeRows` (attach
+prices, derive `no-price`). It deliberately knows nothing about price — prices
+come from one bulk fetch that can take ~15s cold, and coupling them would make
+every verdict wait on it.
 
-1. **Availability** — `pool()` (`src/pool.js`) fans out over every TLD in
-   `data/tlds.json` through a **3-layer source cascade** (each layer emits a
-   verdict ONLY on a confident signal; ambiguity/failure → `unsupported`/`error`,
+`bin/domainscout.js` is the CLI orchestrator. Per invocation it runs two
+independent lookups concurrently via `Promise.all` (wall time = the slower one,
+not the sum):
+
+1. **Availability** — `sweep()` → `pool()` (`src/pool.js`) fans out over every
+   TLD in `data/tlds.json` through a **3-layer source cascade** (each layer emits
+   a verdict ONLY on a confident signal; ambiguity/failure → `unsupported`/`error`,
    never a guess):
    1. **RDAP** — when the TLD has a bundled base, `checkAvailability()`
       (`src/rdap.js`); a resulting `available` (RDAP 404) is cross-checked via
@@ -50,17 +70,22 @@ lookups concurrently via `Promise.all` (wall time = the slower one, not the sum)
       directly (free→available / registered→taken / reserved→reserved; ambiguous
       → `unsupported`). This is what now resolves RDAP-less ccTLDs (`.co`, `.gg`,
       `.us`, `.so`, …) keylessly.
-   3. **Fastly backstop** (optional, keyed) — after the pool, `bin/` fans
+   3. **Fastly backstop** (optional, keyed) — after the pool, `sweep()` fans
       per-domain `fastlyDomainStatus()` calls (`src/fastly.js`) through the same
       pool to resolve any TLD the keyless layers left as `unsupported`/`error`.
       It only fills gaps (never overrides a confident RDAP/WHOIS verdict) and is
       fail-soft (no key / any failure → no signal, keyless answer stands).
       Enabled by `DOMAINSCOUT_FASTLY_KEY` (a Fastly API token) — see below.
 2. **Price** — `loadPriceMap()` (`src/price.js`) does one bulk fetch of Porkbun's
-   pricing list, disk-cached 24h.
+   pricing list, cached 24h. The cache is **injectable** —
+   `loadPriceMap({ cache, log })` defaults to the exported `diskCache`
+   (`~/.cache`, what the CLI has always used); the web app passes an in-memory
+   one because serverless has no persistent disk. `log` defaults to
+   `console.error` so CLI notices stay off stdout.
 
-The availability + price results are merged into one `{ tld, status, price }` row
-per TLD, then handed to `renderTable()` / `toJson()` (`src/render.js`). All
+The availability + price results are merged by `mergeRows()` into one
+`{ tld, status, price }` row per TLD, then handed to `renderTable()` /
+`toJson()` (`src/render.js`). All
 network calls go through `fetchWithRetry()` (`src/fetchRetry.js`): retry-once +
 per-attempt `AbortSignal.timeout`.
 
@@ -90,6 +115,51 @@ mode just hands the pool a one-entry map. Three deliberate behaviors:
   exist to keep a 30-row sweep readable; asking about one domain means asking for
   its verdict whatever it is (otherwise `domainscout google.com` would print "no
   available extensions found").
+
+## The web app (`web/`)
+
+Next.js 16 (App Router, Turbopack) + Tailwind v4 + shadcn. A separate npm
+project with its own `package-lock.json` — **not** an npm workspace, so the root
+package stays dependency-free and Vercel installs only what the frontend needs.
+
+**`web/lib/domainscout.ts` is the only file that reaches across the repo
+boundary.** It imports `../../src/*.js` and `../../data/*.json`, and — because
+those are plain JS with no declarations — it is also where their signatures get
+typed (via casts). If a signature in `src/` changes, fix it there and every call
+site follows. Two config entries make the out-of-root imports work, and both are
+required: `turbopack.root` (Turbopack won't resolve modules outside the project
+root) and `outputFileTracingRoot` (the serverless bundle is traced from the
+project dir, so `../src` and `../data` would otherwise be silently omitted).
+
+`app/api/scout/route.ts` streams **SSE**, because a sweep takes seconds and a
+blank spinner reads as broken. It must stay on `runtime = 'nodejs'` — WHOIS uses
+`node:net` on port 43, which Edge cannot do. Events: `start`, `row`, `prices`,
+`done`, `error`. **The client keys rows by TLD and upserts**, which is what makes
+the ordering-free design work — the Fastly backstop re-emits rows it resolves,
+and prices arrive as one late event that patches every row already on screen.
+Prices are a separate event precisely so a cold ~15s Porkbun fetch never holds
+back an availability verdict; the payload is trimmed to the sweep's TLDs (Porkbun
+quotes ~1500).
+
+Three deliberate differences from the CLI:
+
+- **`config.json` is ignored entirely.** Per-user TLD overrides are a CLI concept;
+  there is no "the user" on a shared server. The web app always uses the bundled
+  set.
+- **Rate limiting** (`lib/rate-limit.ts`) is an in-memory sliding window, ~10
+  sweeps/min/IP. Per-instance and therefore leaky by design — it stops a naive
+  script hammering registries in our name without adding Redis for a tool with a
+  handful of users. Vercel's firewall is the upgrade path.
+- **`reserved` rows are never hidden**, and only `taken`/`error`/`unsupported`
+  sit behind the "Show everything" switch. Same reasoning as `renderTable`:
+  surfacing a name that looks open but isn't is the whole point of the WHOIS
+  cross-check.
+
+Deploy: Vercel, **Root Directory `web/`**, with *Include source files outside of
+the Root Directory* enabled. `web/package.json` pins `engines.node` to `24.x` —
+the newest Vercel offers. The root package declares `node >= 26`, which Vercel
+cannot satisfy; nothing the web app imports actually needs it, and Root
+Directory = `web` means Vercel reads the web engines field, not the root one.
 
 ## User config & the `config` menu
 
@@ -223,8 +293,11 @@ before.
   confident signal; WHOIS-primary and the Fastly backstop only emit a verdict on
   a confident signal and otherwise yield `unsupported`. No source ever
   manufactures a `taken`/`available`/`reserved` from a failure or ambiguity. This
-  rule is load-bearing across `rdap.js`, `whois.js`, `fastly.js`,
+  rule is load-bearing across `scout.js`, `rdap.js`, `whois.js`, `fastly.js`,
   `fetchRetry.js`, and `build-tlds.js` — honor it in any change.
+- **`bin/` and `web/` must never fork the cascade.** Both go through
+  `src/scout.js`. If you find yourself reimplementing the RDAP → WHOIS → Fastly
+  ordering in a route handler, put it in `scout.js` instead.
 - **The pool worker must never throw/reject.** `pool()` relies on this so
   `Promise.all` can't short-circuit and every TLD keeps its index-aligned slot.
   Map failures to a result object instead of throwing.
@@ -291,6 +364,10 @@ guessed base to the identical rule.
   stored here — it's env-only (`DOMAINSCOUT_FASTLY_KEY`). `setup` and `config`
   write disjoint namespaces through the same atomic `saveConfig`, so neither
   clobbers the other.
+
+The web app writes neither: prices live in module memory (`web/lib/prices.ts`)
+and there is no per-user config. It reads `DOMAINSCOUT_FASTLY_KEY` and
+`DOMAINSCOUT_NO_WHOIS` from the environment like the CLI does.
 
 Relevant env vars: `DOMAINSCOUT_FASTLY_KEY` (Fastly Domain Research backstop token),
 `DOMAINSCOUT_NO_WHOIS` (skip all WHOIS — null-base TLDs go straight to the

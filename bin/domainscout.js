@@ -4,12 +4,9 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-import { pool } from '../src/pool.js';
-import { checkAvailability } from '../src/rdap.js';
-import { verifyAvailable, classifyAvailability } from '../src/whois.js';
-import { backfill } from '../src/fastly.js';
+import { sweep, mergeRows } from '../src/scout.js';
 import { loadPriceMap } from '../src/price.js';
-import { renderTable, toJson, deriveStatus } from '../src/render.js';
+import { renderTable, toJson } from '../src/render.js';
 import { loadKey, loadFastlyKey, runSetup, loadConfig, resolveEffectiveTlds, resolveTldBase, resolveOutputDefaults } from '../src/config.js';
 import { runConfigMenu } from '../src/config-menu.js';
 import { runAdd } from '../src/add-tld.js';
@@ -165,50 +162,18 @@ async function main() {
   const whoisMap = noWhois ? {} : await loadWhois();
   const fastlyKey = await loadFastlyKey();
 
-  // Availability (RDAP/WHOIS, per-TLD pool) and price (one bulk fetch) are
-  // independent, so run them concurrently and wait for both — wall time is the
-  // slower of the two, not their sum. The worker NEVER throws (it always returns
-  // a result), so the pool can't stall, and loadPriceMap never rejects.
-  //
-  // Per-TLD source cascade (each layer emits a verdict only on a confident
-  // signal; ambiguity/failure -> 'unsupported'/'error', never a guess):
-  //   1. RDAP        — when a base exists; an 'available' is WHOIS-refined down.
-  //   2. WHOIS-primary — when there's no RDAP base, classify WHOIS outright
-  //                      (free->available / registered->taken / reserved), else
-  //                      'unsupported'. The Fastly backstop fills what's left.
+  // Availability (the RDAP/WHOIS/Fastly cascade, per-TLD pool) and price (one
+  // bulk fetch) are independent, so run them concurrently and wait for both —
+  // wall time is the slower of the two, not their sum. sweep() never rejects
+  // (every path returns a verdict) and loadPriceMap never rejects, so neither
+  // half can take the run down. The cascade itself lives in src/scout.js, shared
+  // with the web app.
   const [availability, priceMap] = await Promise.all([
-    pool(tlds, POOL_SIZE, async (tld) => {
-      const base = tldMap[tld];
-      if (base) {
-        let availability = await checkAvailability(normalized, tld, base);
-        // Only an RDAP 'available' needs the WHOIS reserved/premium cross-check.
-        if (availability === 'available' && !noWhois) {
-          availability = await verifyAvailable(normalized, tld, whoisMap);
-        }
-        return { tld, availability };
-      }
-      // No RDAP base: use WHOIS as the primary signal (opt-out -> 'unsupported').
-      const availability = noWhois
-        ? 'unsupported'
-        : await classifyAvailability(normalized, tld, whoisMap);
-      return { tld, availability };
-    }),
+    sweep(normalized, tldMap, { whoisMap, noWhois, fastlyKey, concurrency: POOL_SIZE }),
     loadPriceMap(),
   ]);
 
-  // 3. Fastly backstop (keyed): resolve any TLD the keyless layers left as
-  //    'unsupported'/'error' via the Fastly Domain Research API. The gap-set and
-  //    the fill-only/never-override rule live in backfill() next to the source;
-  //    here we just hand it the rows. No-op (no requests) without a key.
-  await backfill(availability, normalized, fastlyKey, { concurrency: POOL_SIZE });
-
-  // Merge the two independent results into one row per TLD. deriveStatus owns the
-  // one derived status (available + no price -> no-price); reserved/taken/error/
-  // unsupported pass through.
-  const rows = availability.map(({ tld, availability: a }) => {
-    const price = priceMap[tld] ?? null;
-    return { tld, status: deriveStatus(a, price), price };
-  });
+  const rows = mergeRows(availability, priceMap);
 
   // Output: explicit CLI flags beat the configured defaults per run. Color is
   // additionally force-disabled when stdout isn't a TTY so piped output stays clean.

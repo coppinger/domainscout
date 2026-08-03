@@ -13,32 +13,38 @@ const CACHE_DIR = join(homedir(), '.cache', 'domainscout');
 const CACHE_FILE = join(CACHE_DIR, 'porkbun-prices.json');
 const TTL_MS = 24 * 60 * 60 * 1000; // prices change slowly; a day is plenty
 
-// loadPriceMap() -> { [tld]: firstYearRegistrationPrice (number) }
+// loadPriceMap({ cache, log }) -> { [tld]: firstYearRegistrationPrice (number) }
 // Always resolves (never throws). On total failure with no cache, returns {}
 // so every row degrades to 'no-price' rather than crashing the session.
-export async function loadPriceMap() {
-  const cached = await readCache();
+//
+// `cache` is a { read(), write(prices) } pair, defaulting to the on-disk cache
+// the CLI has always used. It's injectable because serverless hosts have no
+// persistent disk — without a seam every cold start would re-pay the ~15s fetch.
+// `log` is where the progress/degradation notices go (stderr for the CLI, so
+// stdout stays clean for --json consumers).
+export async function loadPriceMap({ cache = diskCache, log = console.error } = {}) {
+  const cached = await cache.read();
   if (cached && Date.now() - cached.fetchedAt < TTL_MS) {
     return cached.prices;
   }
 
-  console.error('Fetching latest prices from Porkbun (first run / cache expired, ~15s)…');
+  log('Fetching latest prices from Porkbun (first run / cache expired, ~15s)…');
   const fresh = await fetchPriceMap();
   if (fresh) {
-    await writeCache(fresh);
+    await cache.write(fresh);
     return fresh;
   }
 
   // Fetch failed — prefer a stale cache over nothing, else empty (all n/a).
   if (cached) {
-    console.error('Could not refresh prices; using cached values.');
+    log('Could not refresh prices; using cached values.');
     return cached.prices;
   }
   return {};
 }
 
 // Returns the parsed { tld: price } map, or null on any failure.
-async function fetchPriceMap() {
+export async function fetchPriceMap() {
   let data;
   try {
     const res = await fetchWithRetry(PORKBUN_PRICING_URL, {
@@ -68,21 +74,25 @@ async function fetchPriceMap() {
   return map;
 }
 
-async function readCache() {
-  try {
-    const obj = JSON.parse(await readFile(CACHE_FILE, 'utf8'));
-    if (obj && typeof obj.fetchedAt === 'number' && obj.prices) return obj;
-  } catch {
-    // missing / unreadable / malformed cache — treat as no cache
-  }
-  return null;
-}
+// The default cache: a JSON blob under ~/.cache. Both halves are fail-soft —
+// a missing/corrupt/unwritable cache degrades to "no cache", never an error.
+export const diskCache = {
+  async read() {
+    try {
+      const obj = JSON.parse(await readFile(CACHE_FILE, 'utf8'));
+      if (obj && typeof obj.fetchedAt === 'number' && obj.prices) return obj;
+    } catch {
+      // missing / unreadable / malformed cache — treat as no cache
+    }
+    return null;
+  },
 
-async function writeCache(prices) {
-  try {
-    await mkdir(CACHE_DIR, { recursive: true });
-    await writeFile(CACHE_FILE, JSON.stringify({ fetchedAt: Date.now(), prices }));
-  } catch {
-    // a cache-write failure is non-fatal — we still return the fresh prices
-  }
-}
+  async write(prices) {
+    try {
+      await mkdir(CACHE_DIR, { recursive: true });
+      await writeFile(CACHE_FILE, JSON.stringify({ fetchedAt: Date.now(), prices }));
+    } catch {
+      // a cache-write failure is non-fatal — we still return the fresh prices
+    }
+  },
+};
