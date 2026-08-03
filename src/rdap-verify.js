@@ -11,7 +11,7 @@ import { fetchWithRetry } from './fetchRetry.js';
 // every real domain as available — so isLive() alone is NOT enough for a guess.
 
 // An unregistered-looking name under the TLD; an authoritative server 404s it.
-export const gibberish = (tld) => `zzz-domainscout-probe-9173.${tld}`;
+export const gibberish = (tld) => `zzz-spelunk-probe-9173.${tld}`;
 
 // Look up a TLD's RDAP base in an IANA bootstrap `services` array
 // (data.iana.org/rdap/dns.json). Returns the first URL for the TLD,
@@ -31,7 +31,7 @@ export function bootstrapBase(services, tld) {
 
 // Query one RDAP base for one domain and return the HTTP status (0 on network
 // error / timeout). `base` already ends in a trailing slash.
-export async function rdapStatus(base, domain, { userAgent = 'domainscout/0.x', ms = 8000 } = {}) {
+export async function rdapStatus(base, domain, { userAgent = 'spelunk/0.x', ms = 8000 } = {}) {
   try {
     const res = await fetchWithRetry(`${base}domain/${domain}`, {
       ms,

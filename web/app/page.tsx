@@ -1,13 +1,13 @@
 import { DomainSearch } from "@/components/domain-search";
 import { ThemeToggle } from "@/components/theme-toggle";
-import { ALL_TLDS } from "@/lib/domainscout";
+import { ALL_TLDS } from "@/lib/spelunk";
 
 export default function Home() {
   return (
     <div className="flex flex-1 flex-col">
       <header className="mx-auto flex w-full max-w-2xl items-center justify-between px-5 pt-5">
         <span className="text-muted-foreground font-mono text-xs tracking-tight">
-          domainscout
+          spelunk
         </span>
         <ThemeToggle />
       </header>

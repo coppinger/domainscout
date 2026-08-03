@@ -6,9 +6,10 @@ import {
   TLDS,
   WHOIS,
   ALL_TLDS,
+  readEnv,
   type Availability,
   type TldMap,
-} from "@/lib/domainscout";
+} from "@/lib/spelunk";
 import { getPrices } from "@/lib/prices";
 import { rateLimit, clientKey } from "@/lib/rate-limit";
 import type { Row, ScoutEvent } from "@/lib/types";
@@ -88,8 +89,8 @@ export async function GET(request: Request) {
 
       const sweepPromise = sweep(name, tldMap, {
         whoisMap: WHOIS,
-        fastlyKey: process.env.DOMAINSCOUT_FASTLY_KEY ?? null,
-        noWhois: Boolean(process.env.DOMAINSCOUT_NO_WHOIS),
+        fastlyKey: readEnv('FASTLY_KEY') ?? null,
+        noWhois: Boolean(readEnv('NO_WHOIS')),
         onAvailability: (row: Availability) => send({ type: "row", row: toRow(row) }),
       });
 

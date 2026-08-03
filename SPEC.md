@@ -1,6 +1,6 @@
-# domainscout — v0 spec
+# spelunk — v0 spec
 
-domainscout is a command-line tool for checking domain name availability. Type one candidate name and instantly see which extensions are open, each with its first-year registration price, in a clean terminal table. Built for the brainstorm loop: name in, available domains out.
+spelunk is a command-line tool for checking domain name availability. Type one candidate name and instantly see which extensions are open, each with its first-year registration price, in a clean terminal table. Built for the brainstorm loop: name in, available domains out.
 
 ## Who it's for
 Indie hackers and founders who want a fast, go-to CLI for the minor annoyance of finding an open domain during a naming session. Published out in the open.

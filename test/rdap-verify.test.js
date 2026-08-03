@@ -37,7 +37,7 @@ for (const [status, expected] of [[200, true], [404, true], [403, false], [500, 
 
 // Route by URL: the gibberish probe vs. the control domain hit the same base.
 const routed = (controlStatus, gibberishStatus) => async (url) => ({
-  status: url.includes('zzz-domainscout-probe') ? gibberishStatus : controlStatus,
+  status: url.includes('zzz-spelunk-probe') ? gibberishStatus : controlStatus,
 });
 
 test('isAuthoritative: control 200 + gibberish 404 -> true', async () => {

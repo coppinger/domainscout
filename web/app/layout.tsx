@@ -13,7 +13,7 @@ const geistMono = Geist_Mono({
 });
 
 export const metadata: Metadata = {
-  title: "domainscout — is that name taken?",
+  title: "spelunk — is that name taken?",
   description:
     "Check one name across every common domain extension at once, with first-year prices.",
 };

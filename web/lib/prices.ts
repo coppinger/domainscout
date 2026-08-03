@@ -1,5 +1,5 @@
 import "server-only";
-import { loadPriceMap } from "./domainscout";
+import { loadPriceMap } from "./spelunk";
 
 /**
  * Porkbun's bulk pricing endpoint is keyless and correct but slow (~15s), so the

@@ -16,18 +16,18 @@ zero-dependency and `files: ["bin","src","data"]` keeps `web/` out of any publis
 ## Commands
 
 ```sh
-node bin/domainscout.js <name>          # run locally (no install) — sweeps every enabled TLD
-node bin/domainscout.js <name>.<tld>    # single-TLD mode: check just that extension
-node bin/domainscout.js <name> --json   # machine-readable: ALL statuses, not just available
+node bin/spelunk.js <name>          # run locally (no install) — sweeps every enabled TLD
+node bin/spelunk.js <name>.<tld>    # single-TLD mode: check just that extension
+node bin/spelunk.js <name> --json   # machine-readable: ALL statuses, not just available
                                         # --no-json / --color / --no-color override config defaults per run
-node bin/domainscout.js config          # interactive arrow-key menu (TLD set, output defaults, transparency)
-node bin/domainscout.js add <tld> [url] # add a custom TLD; omit url to let Claude find + verify the RDAP base
-node bin/domainscout.js setup           # interactive API-key prompt (dormant — see below)
+node bin/spelunk.js config          # interactive arrow-key menu (TLD set, output defaults, transparency)
+node bin/spelunk.js add <tld> [url] # add a custom TLD; omit url to let Claude find + verify the RDAP base
+node bin/spelunk.js setup           # interactive API-key prompt (dormant — see below)
 npm run build                           # regenerate data/tlds.json + data/whois.json (live, ~slow)
-npm link                                # expose the bin globally as BOTH `ds` and `domainscout`
-                                        # (same entry file; user-facing help text says `ds`)
+npm link                                # expose the bin globally as BOTH `spelunk` and `sp`
+                                        # (same entry file; user-facing help text says `spelunk`)
 npm test                                # offline test suite (node:test, mocked fetch + local sockets)
-npm run test:live                       # adds opt-in real-network checks (DOMAINSCOUT_LIVE=1)
+npm run test:live                       # adds opt-in real-network checks (SPELUNK_LIVE=1)
 
 cd web && npm install                   # the frontend is a SEPARATE npm project
 cd web && portless run npm run dev      # -> https://web.localhost
@@ -54,7 +54,7 @@ prices, derive `no-price`). It deliberately knows nothing about price — prices
 come from one bulk fetch that can take ~15s cold, and coupling them would make
 every verdict wait on it.
 
-`bin/domainscout.js` is the CLI orchestrator. Per invocation it runs two
+`bin/spelunk.js` is the CLI orchestrator. Per invocation it runs two
 independent lookups concurrently via `Promise.all` (wall time = the slower one,
 not the sum):
 
@@ -75,7 +75,7 @@ not the sum):
       pool to resolve any TLD the keyless layers left as `unsupported`/`error`.
       It only fills gaps (never overrides a confident RDAP/WHOIS verdict) and is
       fail-soft (no key / any failure → no signal, keyless answer stands).
-      Enabled by `DOMAINSCOUT_FASTLY_KEY` (a Fastly API token) — see below.
+      Enabled by `SPELUNK_FASTLY_KEY` (a Fastly API token) — see below.
 2. **Price** — `loadPriceMap()` (`src/price.js`) does one bulk fetch of Porkbun's
    pricing list, cached 24h. The cache is **injectable** —
    `loadPriceMap({ cache, log })` defaults to the exported `diskCache`
@@ -110,10 +110,10 @@ mode just hands the pool a one-entry map. Three deliberate behaviors:
 - **An unknown TLD is not an error.** It resolves to a `null` base, i.e. the
   existing no-RDAP path (WHOIS-primary → Fastly backstop → `unsupported`), so
   `myidea.day` still gets a real answer. Only when nothing resolves it does
-  `bin/` point at `domainscout add <tld>`.
+  `bin/` point at `spelunk add <tld>`.
 - **The render hide-toggles are forced on** in single-TLD mode. `showTaken` &c.
   exist to keep a 30-row sweep readable; asking about one domain means asking for
-  its verdict whatever it is (otherwise `domainscout google.com` would print "no
+  its verdict whatever it is (otherwise `spelunk google.com` would print "no
   available extensions found").
 
 ## The web app (`web/`)
@@ -122,7 +122,7 @@ Next.js 16 (App Router, Turbopack) + Tailwind v4 + shadcn. A separate npm
 project with its own `package-lock.json` — **not** an npm workspace, so the root
 package stays dependency-free and Vercel installs only what the frontend needs.
 
-**`web/lib/domainscout.ts` is the only file that reaches across the repo
+**`web/lib/spelunk.ts` is the only file that reaches across the repo
 boundary.** It imports `../../src/*.js` and `../../data/*.json`, and — because
 those are plain JS with no declarations — it is also where their signatures get
 typed (via casts). If a signature in `src/` changes, fix it there and every call
@@ -163,7 +163,7 @@ Directory = `web` means Vercel reads the web engines field, not the root one.
 
 ## User config & the `config` menu
 
-`domainscout config` (`src/config-menu.js`) is an interactive, **zero-dependency
+`spelunk config` (`src/config-menu.js`) is an interactive, **zero-dependency
 raw-mode** arrow-key menu. `src/config.js` is the pure data layer:
 `loadConfig`/`saveConfig` (atomic read-modify-write; namespaces never clobber
 each other), `resolveEffectiveTlds`, `resolveOutputDefaults`, `categorizeTlds`.
@@ -172,7 +172,7 @@ each other), `resolveEffectiveTlds`, `resolveOutputDefaults`, `categorizeTlds`.
 `tldOverrides` (`{ disabled: string[], custom: { tld: rdapBase|null } }`), and
 `output` (`{ json, color, showTaken, showError, showUnsupported }`). `loadConfig`
 normalizes a hand-mangled file rather than throwing, and preserves unknown keys.
-The Fastly backstop token is **env-only** (`DOMAINSCOUT_FASTLY_KEY`) and is never
+The Fastly backstop token is **env-only** (`SPELUNK_FASTLY_KEY`) and is never
 written here; the `config` menu surfaces whether it's set but cannot store it.
 
 **`resolveEffectiveTlds` order is load-bearing:** copy bundled → overlay custom →
@@ -189,7 +189,7 @@ read-only transparency view and exits 0. It writes only `config.json`, never
 
 **Adding custom TLDs — two entry points, one discovery path:** the `config` menu's
 interactive "add custom" flow (`config-menu.js#addCustomInterlude`) and the
-non-interactive `domainscout add <tld> [url]` command (`src/add-tld.js`) both end
+non-interactive `spelunk add <tld> [url]` command (`src/add-tld.js`) both end
 in the same `discoverRdapBase()` and write the identical `tldOverrides.custom`
 entry via `saveConfig`, so they stay interchangeable. `add` short-circuits (no
 discovery at all) when the TLD is already bundled with a working base — it just
@@ -216,7 +216,7 @@ for non-bootstrap bases — so the AI path can never manufacture a wrong
 `taken`/`available`. The result carries `source: 'bootstrap' | 'ai'` so callers
 can word the outcome correctly. The key is `ANTHROPIC_API_KEY` (env only), kept
 deliberately separate from `config.json`'s dormant `apiKey` namespace (reserved
-for a future keyed *price* provider); the model is `DOMAINSCOUT_AI_MODEL`
+for a future keyed *price* provider); the model is `SPELUNK_AI_MODEL`
 (default `claude-haiku-4-5` — a small factual lookup, and the answer is verified
 live regardless). `src/rdap-verify.js` is the single home for the bootstrap lookup
 and authority checks (`bootstrapBase`/`isLive`/`isAuthoritative`), shared by
@@ -255,7 +255,7 @@ free names, and a not-found boilerplate can't read as registered.
 WHOIS servers come from generated `data/whois.json` (`{ tld: whoisServer }`,
 built by `build-tlds.js` from the IANA referral), with a live IANA-referral
 fallback (`lookupWhoisServer`) for custom TLDs absent from the bundle. Both roles
-run inside the existing pool and are opt-out via `DOMAINSCOUT_NO_WHOIS` (which
+run inside the existing pool and are opt-out via `SPELUNK_NO_WHOIS` (which
 makes null-base TLDs go straight to `unsupported` / the Fastly backstop).
 
 ## Fastly backstop (`src/fastly.js`) — optional keyed universal source
@@ -274,7 +274,7 @@ comma-separated `/v2/status`). It maps the space-delimited tokens conservatively
 
 It is **gap-fill only**: it never overrides a confident RDAP/WHOIS verdict, and
 it is fail-soft (no key, non-200, or any error → `unsupported` (no signal) → the
-keyless answer stands). The token is **env-only** — `DOMAINSCOUT_FASTLY_KEY`,
+keyless answer stands). The token is **env-only** — `SPELUNK_FASTLY_KEY`,
 read by `loadFastlyKey()` and deliberately **never written to `config.json`** (a
 secret stays in the environment where the user controls its lifetime); it's kept
 separate from the dormant price `apiKey` and from `ANTHROPIC_API_KEY`. The
@@ -335,7 +335,7 @@ reserved/taken last) and the `availabilityLabel` mapping (both `available` and
 
 Prices come from **Porkbun's keyless public `pricing/get` endpoint** by design —
 do **not** "fix" this back to a keyed provider. The API-key machinery
-(`src/config.js`, `domainscout setup`, `DOMAINSCOUT_API_KEY`, and
+(`src/config.js`, `spelunk setup`, `SPELUNK_API_KEY`, and
 `PROVIDER_NEEDS_KEY = false` in `bin/`) is intentionally dormant scaffolding kept
 ready for a future keyed provider; with Porkbun it never gates a run.
 
@@ -356,20 +356,20 @@ guessed base to the identical rule.
 
 ## On-disk state (two separate dirs)
 
-- `~/.cache/domainscout/porkbun-prices.json` — price cache (24h TTL; delete to
+- `~/.cache/spelunk/porkbun-prices.json` — price cache (24h TTL; delete to
   force refresh).
-- `~/.config/domainscout/config.json` — mode 0600. Holds the dormant price
-  `apiKey` (env `DOMAINSCOUT_API_KEY` precedence) and the `tldOverrides` /
+- `~/.config/spelunk/config.json` — mode 0600. Holds the dormant price
+  `apiKey` (env `SPELUNK_API_KEY` precedence) and the `tldOverrides` /
   `output` namespaces written by `config`. The Fastly backstop token is NOT
-  stored here — it's env-only (`DOMAINSCOUT_FASTLY_KEY`). `setup` and `config`
+  stored here — it's env-only (`SPELUNK_FASTLY_KEY`). `setup` and `config`
   write disjoint namespaces through the same atomic `saveConfig`, so neither
   clobbers the other.
 
 The web app writes neither: prices live in module memory (`web/lib/prices.ts`)
-and there is no per-user config. It reads `DOMAINSCOUT_FASTLY_KEY` and
-`DOMAINSCOUT_NO_WHOIS` from the environment like the CLI does.
+and there is no per-user config. It reads `SPELUNK_FASTLY_KEY` and
+`SPELUNK_NO_WHOIS` from the environment like the CLI does.
 
-Relevant env vars: `DOMAINSCOUT_FASTLY_KEY` (Fastly Domain Research backstop token),
-`DOMAINSCOUT_NO_WHOIS` (skip all WHOIS — null-base TLDs go straight to the
-backstop/`unsupported`), `DOMAINSCOUT_API_KEY` (dormant price key),
-`ANTHROPIC_API_KEY` + `DOMAINSCOUT_AI_MODEL` (custom-TLD RDAP discovery).
+Relevant env vars: `SPELUNK_FASTLY_KEY` (Fastly Domain Research backstop token),
+`SPELUNK_NO_WHOIS` (skip all WHOIS — null-base TLDs go straight to the
+backstop/`unsupported`), `SPELUNK_API_KEY` (dormant price key),
+`ANTHROPIC_API_KEY` + `SPELUNK_AI_MODEL` (custom-TLD RDAP discovery).

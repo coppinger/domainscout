@@ -1,11 +1,11 @@
 {
-  "name": "domainscout",
+  "name": "spelunk-sh",
   "version": "0.1.0",
   "description": "CLI to check domain name availability and first-year registration price across extensions",
   "type": "module",
   "bin": {
-    "domainscout": "./bin/domainscout.js",
-    "ds": "./bin/domainscout.js"
+    "spelunk": "./bin/spelunk.js",
+    "sp": "./bin/spelunk.js"
   },
   "engines": {
     "node": ">=26"
@@ -13,7 +13,7 @@
   "scripts": {
     "build": "node scripts/build-tlds.js",
     "test": "node --test",
-    "test:live": "DOMAINSCOUT_LIVE=1 node --test"
+    "test:live": "SPELUNK_LIVE=1 node --test"
   },
   "files": [
     "bin",

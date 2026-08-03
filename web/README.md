@@ -1,6 +1,6 @@
-# domainscout web
+# spelunk web
 
-A Next.js frontend over the `domainscout` CLI's lookup engine. It imports
+A Next.js frontend over the `spelunk` CLI's lookup engine. It imports
 `../src` directly — there is one implementation of the availability cascade, not
 two.
 
@@ -24,8 +24,8 @@ npm run dev          # or: portless run npm run dev
 
 | Variable | Effect |
 | --- | --- |
-| `DOMAINSCOUT_FASTLY_KEY` | Fastly Domain Research token. Fills in ccTLDs whose WHOIS is unparseable (`.de`, `.it`, `.eu`, `.es`). Without it those show "couldn't check". |
-| `DOMAINSCOUT_NO_WHOIS` | Escape hatch. Skips WHOIS entirely — only set this if outbound TCP on port 43 turns out to be blocked. |
+| `SPELUNK_FASTLY_KEY` | Fastly Domain Research token. Fills in ccTLDs whose WHOIS is unparseable (`.de`, `.it`, `.eu`, `.es`). Without it those show "couldn't check". |
+| `SPELUNK_NO_WHOIS` | Escape hatch. Skips WHOIS entirely — only set this if outbound TCP on port 43 turns out to be blocked. |
 
 ### Verify WHOIS on a preview deploy before promoting
 

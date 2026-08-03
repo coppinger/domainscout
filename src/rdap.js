@@ -19,7 +19,7 @@ export async function checkAvailability(name, tld, base, { fetchImpl } = {}) {
         redirect: 'follow',
         headers: {
           Accept: 'application/rdap+json',
-          'User-Agent': 'domainscout/0.x',
+          'User-Agent': 'spelunk/0.x',
         },
       },
     });

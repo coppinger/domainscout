@@ -1,5 +1,5 @@
 {
-  "name": "domainscout-web",
+  "name": "spelunk-web",
   "version": "0.1.0",
   "private": true,
   "comment": "Node is pinned to 24.x, the newest Vercel offers. The root CLI package declares node>=26, but nothing this app imports from ../src needs it (structuredClone, the newest API in there, is Node 17+ and lives in config-menu.js, which is CLI-only). Deploy with Root Directory=web so Vercel reads THIS engines field, not the root one.",

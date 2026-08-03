@@ -1,7 +1,7 @@
 /**
  * The ONLY file in the web app that reaches across the repo boundary.
  *
- * The lookup engine lives in ../../src — the same modules the `ds` CLI runs, so
+ * The lookup engine lives in ../../src — the same modules the `spelunk` CLI runs, so
  * there is exactly one implementation of the availability cascade rather than
  * two that drift. Everything else in web/ imports from here, which means if the
  * build ever fights these out-of-root paths, this is the only file to change.
@@ -19,11 +19,19 @@ import { sweep as sweepJs, mergeRows as mergeRowsJs } from "../../src/scout.js";
 import { loadPriceMap as loadPriceMapJs } from "../../src/price.js";
 import { parseQuery as parseQueryJs } from "../../src/query.js";
 import { resolveTldBase as resolveTldBaseJs } from "../../src/config.js";
+import { readEnv as readEnvJs } from "../../src/env.js";
 
 import bundledTlds from "../../data/tlds.json";
 import bundledWhois from "../../data/whois.json";
 
 import type { Status } from "./types";
+
+/**
+ * Reads a SPELUNK_* environment variable, falling back to the pre-rename
+ * DOMAINSCOUT_* name. Routed through this file rather than read directly so the
+ * CLI and the deployment can't drift on which names are honored.
+ */
+export const readEnv = readEnvJs as (suffix: string) => string | undefined;
 
 export type TldMap = Record<string, string | null>;
 export type Availability = { tld: string; availability: Status };
@@ -76,6 +84,6 @@ export const TLDS: TldMap = bundledTlds;
 /** { tld: whoisServer } */
 export const WHOIS: Record<string, string> = bundledWhois;
 
-// The web app deliberately ignores ~/.config/domainscout/config.json: per-user
+// The web app deliberately ignores ~/.config/spelunk/config.json: per-user
 // TLD overrides are a CLI concept, and there is no "the user" on a shared server.
 export const ALL_TLDS = Object.keys(TLDS);

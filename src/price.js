@@ -9,7 +9,7 @@ import { fetchWithRetry } from './fetchRetry.js';
 // loop sub-second after the first run, per the spec's "cache locally" decision.
 const PORKBUN_PRICING_URL = 'https://api.porkbun.com/api/json/v3/pricing/get';
 const FETCH_TIMEOUT_MS = 25_000; // the bulk list is slow; give it room (per-RDAP stays short)
-const CACHE_DIR = join(homedir(), '.cache', 'domainscout');
+const CACHE_DIR = join(homedir(), '.cache', 'spelunk');
 const CACHE_FILE = join(CACHE_DIR, 'porkbun-prices.json');
 const TTL_MS = 24 * 60 * 60 * 1000; // prices change slowly; a day is plenty
 
