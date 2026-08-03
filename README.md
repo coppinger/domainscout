@@ -32,8 +32,7 @@ git clone <repo> && cd spelunk
 npm link        # or: node bin/spelunk.js <name>
 ```
 
-`npm link` installs two names for the same command: **`spelunk`** (what the
-examples below use) and the shorter `sp`. They're interchangeable.
+`npm link` installs the command as **`spelunk`**.
 
 ## Usage
 

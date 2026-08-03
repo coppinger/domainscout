@@ -4,8 +4,7 @@
   "description": "CLI to check domain name availability and first-year registration price across extensions",
   "type": "module",
   "bin": {
-    "spelunk": "./bin/spelunk.js",
-    "sp": "./bin/spelunk.js"
+    "spelunk": "./bin/spelunk.js"
   },
   "engines": {
     "node": ">=26"

@@ -40,7 +40,7 @@ function usage() {
   setup        store an API key (dormant; Porkbun pricing is keyless)
   config       interactive menu: TLD set, output defaults, behind-the-scenes view
 
-  Installed as both "spelunk" and "sp" — the two are interchangeable.
+  Installed as "spelunk".
 
   Availability uses RDAP, then WHOIS for TLDs without an RDAP server. Set
   SPELUNK_FASTLY_KEY (a Fastly Domain Research API token) to add a universal

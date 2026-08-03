@@ -24,8 +24,7 @@ node bin/spelunk.js config          # interactive arrow-key menu (TLD set, outpu
 node bin/spelunk.js add <tld> [url] # add a custom TLD; omit url to let Claude find + verify the RDAP base
 node bin/spelunk.js setup           # interactive API-key prompt (dormant — see below)
 npm run build                           # regenerate data/tlds.json + data/whois.json (live, ~slow)
-npm link                                # expose the bin globally as BOTH `spelunk` and `sp`
-                                        # (same entry file; user-facing help text says `spelunk`)
+npm link                                # expose the bin globally as `spelunk`
 npm test                                # offline test suite (node:test, mocked fetch + local sockets)
 npm run test:live                       # adds opt-in real-network checks (SPELUNK_LIVE=1)
 
