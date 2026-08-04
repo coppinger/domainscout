@@ -29,9 +29,11 @@ npm test                                # offline test suite (node:test, mocked 
 npm run test:live                       # adds opt-in real-network checks (SPELUNK_LIVE=1)
 
 cd web && npm install                   # the frontend is a SEPARATE npm project
-cd web && portless run npm run dev      # -> https://web.localhost
+cd web && portless run npm run dev      # -> https://spelunk-web.localhost
 cd web && npm run build                 # production build (also typechecks)
 cd web && npm run lint
+cd web && npm run tlds:harvest          # scrape IANA -> web/data/tld-registry.json (SLOW, ~2min)
+cd web && npm run tlds:seed             # that JSON + fresh Porkbun prices -> Neon (fast, re-runnable)
 ```
 
 Tests live in `test/` and use the built-in `node:test` runner (no dev deps).
@@ -121,6 +123,13 @@ Next.js 16 (App Router, Turbopack) + Tailwind v4 + shadcn. A separate npm
 project with its own `package-lock.json` — **not** an npm workspace, so the root
 package stays dependency-free and Vercel installs only what the frontend needs.
 
+Two routes, and they are the app's two unrelated data paths: **`/` ("Check")** is
+the live availability cascade, **`/tld-list` ("TLD list")** is the Postgres
+registry table. `components/site-header.tsx` is the nav over both and lives in
+the root layout — not in either page — so they can't drift apart, and it owns the
+`ThemeToggle` that used to exist only on `/`. Neither page carries an `<h1>`; the
+nav says which one you're on.
+
 **`web/lib/spelunk.ts` is the only file that reaches across the repo
 boundary.** It imports `../../src/*.js` and `../../data/*.json`, and — because
 those are plain JS with no declarations — it is also where their signatures get
@@ -154,11 +163,153 @@ Three deliberate differences from the CLI:
   surfacing a name that looks open but isn't is the whole point of the WHOIS
   cross-check.
 
+**Icons: `web/components/icons.ts`, and nothing imports an icon from anywhere
+else.** The set is Nucleo UI, outline, 18px (`nucleo-ui-outline-18`), and that
+file re-exports each glyph under a name describing its job. Two things it is
+protecting: the package's root barrel re-exports ~3,400 components over 82MB of
+dist, so entries deep-import `nucleo-ui-outline-18/components/<Name>` and should
+keep doing so; and style/size are each a *separate* npm package, so switching
+outline→fill or 18→24 is an edit to this one file. Nucleo draws on an 18x18
+viewBox at `strokeWidth` 1.5, the same stroke-to-box ratio lucide had at 24/2.0,
+and sets width/height as attributes, so shadcn's `[&_svg]:size-4` still wins.
+
+Nucleo's packages are **private and licensed**: `npm install` (locally, in CI,
+and on Vercel) fails without `NUCLEO_LICENSE_KEY` in the environment, because
+the package runs a preinstall account check. That is an install-time gate, not a
+runtime one — nothing in the app reads the key.
+
 Deploy: Vercel, **Root Directory `web/`**, with *Include source files outside of
 the Root Directory* enabled. `web/package.json` pins `engines.node` to `24.x` —
 the newest Vercel offers. The root package declares `node >= 26`, which Vercel
 cannot satisfy; nothing the web app imports actually needs it, and Root
 Directory = `web` means Vercel reads the web engines field, not the root one.
+`NUCLEO_LICENSE_KEY` must be in the Vercel project's env or the build dies at
+`npm install`.
+
+## The TLD list (`web/app/tld-list`) — a SECOND, unrelated data path
+
+`/tld-list` is a browsable table of **every TLD in the IANA root zone** (~1,595),
+not just the ~34 the CLI sweeps. It shares nothing with the availability cascade:
+no RDAP, no WHOIS, no Fastly, no live lookup at all. It reads a **Neon Postgres**
+table that two build scripts fill. Keep the two paths separate —
+`web/lib/spelunk.ts` is the seam onto the live engine, `web/lib/db.ts` is the
+seam onto Postgres, and neither imports the other.
+
+**Two-stage seeding, split by cost:**
+
+1. `npm run tlds:harvest` (`web/scripts/harvest-tlds.mjs`) scrapes the IANA root
+   zone index plus one delegation page per TLD → `web/data/tld-registry.json`.
+   ~1,600 requests, so it is slow, cached on disk, and incremental by default
+   (`--force` refetches). It aborts rather than seeding a truncated registry if
+   the index parses to fewer than 1,000 rows — that means IANA's template moved.
+   Note gTLD pages head the registry block `Sponsoring Organisation` while ccTLD
+   pages head it `ccTLD Manager`; both are parsed.
+2. `npm run tlds:seed` (`web/scripts/seed-tlds.mjs`) derives country/region/tags,
+   merges a fresh Porkbun price fetch, and upserts into Neon. Cheap and
+   re-runnable — this is how you refresh prices.
+
+**Invariants for anything touching this:**
+
+- **`notes` and `tags` are user-owned.** The upsert's `DO UPDATE` list omits them
+  by construction, so re-seeding refreshes facts and prices *underneath*
+  editorial work. Derived tags live in the separate `auto_tags` column, which IS
+  overwritten. Only these two columns are writable from the UI, for the same
+  reason. There is a regression-worthy check here: edit a row, re-seed, confirm
+  `seeded_at > updated_at` while notes/tags survive.
+- **Availability is stored as raw signals, never a verdict.** IANA does not
+  publish "can the public register this", so the schema records
+  `iana_delegated`, `has_retail_price` and `brand_name_match` side by side rather
+  than collapsing them into a guess. This mirrors the CLI's "a failure never
+  reads as taken" rule: don't add an `is_public` column.
+- **`brand_name_match` is an acknowledged heuristic** (TLD matches its manager's
+  name or acronym). It misses brands held via shell companies (`.google` is
+  "Charleston Road Registry Inc.") and flags open generics whose registry is
+  named after them (`.xyz` is "XYZ.COM LLC"). The UI labels it `brand?` with a
+  tooltip saying so — keep that honesty if you touch the column.
+- **The page calls `await connection()`**, not `export const dynamic`. Without it
+  Next prerenders 1,595 rows into a static page at build time and `npm run build`
+  would need `DATABASE_URL`. `connection()` also survives enabling Cache
+  Components, which drops the `dynamic` segment config.
+- **Facet counts use a custom `getFacetedUniqueValues`** in `tld-table.tsx`.
+  TanStack's built-in keys the map on the whole cell value, so array-valued
+  columns (signals, tags) would show no counts at all.
+
+**Why the page is fast, and what makes it slow again.** All 1,595 rows are shipped
+to the client in one go — the table filters, sorts and facets locally, which is
+what makes it feel instant once loaded. That design puts the whole cost up front,
+so two rules protect it:
+
+- **`TldRecord` is a projection, not the table.** Every field is serialized into
+  the RSC payload ×1,595, so a column nobody renders or searches is pure page
+  weight. `record_updated`, `rdap_server`, `whois_server`, `price_transfer`,
+  `updated_at` and `sponsoring_org` were 290KB of a 928KB payload, read by nothing
+  (`sponsoring_org` is also IANA's *same* organisation as `manager` — never
+  distinct in any row, so searching it can't match anything `manager` doesn't).
+  They're still in Postgres and still written by the seed; they just don't travel.
+  Add a field to `TldRecord` only alongside the UI that reads it.
+- **Both reads are wrapped in `unstable_cache`** (`TLD_REGISTRY_TAG`, 5-minute
+  TTL). The registry is a build artefact that happens to live in Postgres, and
+  uncached, every single visit paid 0.5–2s of Neon round-trip *before* the page
+  could start rendering. `unstable_cache` rather than `use cache` because the
+  latter needs the `cacheComponents` flag — a whole-app migration that would also
+  change how `/` renders. `saveTldRecord` calls **`updateTag`**, not
+  `revalidateTag`: the latter's stale-while-revalidate would show an author their
+  note's previous value. A `tlds:seed` run writes straight to Postgres and can't
+  invalidate anything, so the TTL is the longest a fresh seed stays invisible —
+  that's what keeps it short.
+
+`app/tld-list/loading.tsx` is load-bearing UX, not decoration: the route is
+dynamic, so without a fallback a click on "TLD list" left the *previous* page on
+screen for ~2s with no sign anything had happened. It mirrors page.tsx's geometry
+so content lands in place. Keep the two in sync if the stat grid changes.
+
+Access is deliberately **unauthenticated**. That makes `saveTldRecord` an open
+write endpoint for anyone who knows the URL — a Server Action is a POST route
+regardless of what UI renders. Acceptable for a single-user internal tool; if
+`/tld-list` is ever linked publicly, gate it inside the action first, not just in
+the page component. Note it is now reachable from the site nav, so "nobody knows
+the URL" is no longer part of the reasoning — only the single-user deployment is.
+
+`DATABASE_URL` lives in `web/.env.local` (gitignored) and must be added to the
+Vercel project to deploy. Neon project: `spelunk` (`silent-cherry-67803661`).
+
+## `data:audit` — the registry's objective function
+
+`cd web && npm run data:audit` (`web/scripts/audit-tlds.mjs`) reads the seeded
+`tld` table and reports rows that contradict themselves, rows the dashboard
+presents misleadingly, and rows where we simply have no source. It writes the
+full report to `web/data/tld-audit.json` and a summary to stderr; `--json` also
+puts the report on stdout, and `--strict` exits 1 when any `error`-severity
+finding exists. It is **read-only** — it never writes to `tld`.
+
+It exists because enrichment without a measurement is churn. This is the gate an
+enrichment step (human or agent) closes against, so it must stay reproducible and
+opinion-free: every check is a query over data we already hold, plus ONE network
+call (the IANA RDAP bootstrap). **A check that cannot run reports `skipped`, never
+zero findings** — a clean bill of health manufactured from a failed fetch is the
+same lie as a network error reading as `taken`, and the loop is worthless if the
+gate can be passed by an outage.
+
+The three severities are a workflow, not a mood:
+
+- **`error`** — the row contradicts itself or an authoritative source. Fixable by
+  correcting a derivation; needs no new data.
+- **`warn`** — the data is right, the dashboard reads wrong because of it.
+- **`info`** — we have no source. This is the enrichment backlog, and the only
+  tier where a new provider (or an AI-proposed, machine-verified claim) is the
+  answer. Never "fix" an `info` by widening a heuristic until it stops firing.
+
+Each finding carries `why` (what is wrong) and `fix` (the source or derivation
+that resolves it) alongside every affected TLD, so a consumer acts without
+re-querying. Adding a check means adding an entry to `CHECKS` with both fields
+written — a finding nobody can act on is noise in the gate.
+
+The two `info` findings that dominate are the same root cause: **`has_retail_price`
+is a fact about one registrar rendered as a fact about the domain.** 830 delegated
+TLDs publish a live RDAP or WHOIS server and have no Porkbun price, so `/tld-list`
+prints "not sold" for `.fr`, `.it`, `.es`, `.ch`. The fix is `retail_sources
+text[]` fed by two or more keyless price lists — absence from all of them is a far
+stronger claim than absence from one — not a cleverer read of the single source.
 
 ## User config & the `config` menu
 

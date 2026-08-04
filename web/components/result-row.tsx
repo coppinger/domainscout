@@ -1,4 +1,4 @@
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRightIcon } from "@/components/icons";
 import { cn } from "@/lib/utils";
 import { isBuyable, registerUrl, type Row } from "@/lib/types";
 
@@ -93,7 +93,7 @@ export function ResultRow({ row }: { row: Row }) {
       {buyable && (
         <span className="text-available flex shrink-0 items-center gap-1 text-xs font-medium">
           <span className="hidden sm:inline">Register</span>
-          <ArrowUpRight className="size-3.5 transition-transform group-hover:-translate-y-px group-hover:translate-x-px" />
+          <ArrowUpRightIcon className="size-3.5 transition-transform group-hover:-translate-y-px group-hover:translate-x-px" />
         </span>
       )}
     </Wrapper>

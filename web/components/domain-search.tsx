@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { Search, Loader2 } from "lucide-react";
+import { SearchIcon, SpinnerIcon } from "@/components/icons";
 import { Input } from "@/components/ui/input";
 import { Button } from "@/components/ui/button";
 import { Switch } from "@/components/ui/switch";
@@ -137,7 +137,7 @@ export function DomainSearch() {
         className="flex gap-2"
       >
         <div className="relative flex-1">
-          <Search className="text-muted-foreground pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
+          <SearchIcon className="text-muted-foreground pointer-events-none absolute top-1/2 left-3.5 size-4 -translate-y-1/2" />
           <Input
             autoFocus
             value={input}
@@ -151,7 +151,7 @@ export function DomainSearch() {
           />
         </div>
         <Button type="submit" disabled={busy || !input.trim()} className="h-12 px-5">
-          {busy ? <Loader2 className="size-4 animate-spin" /> : "Check"}
+          {busy ? <SpinnerIcon className="size-4 animate-spin" /> : "Check"}
         </Button>
       </form>
 

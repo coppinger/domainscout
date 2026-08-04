@@ -1,17 +1,11 @@
 import { DomainSearch } from "@/components/domain-search";
-import { ThemeToggle } from "@/components/theme-toggle";
 import { ALL_TLDS } from "@/lib/spelunk";
 
 export default function Home() {
   return (
     <div className="flex flex-1 flex-col">
-      <header className="mx-auto flex w-full max-w-2xl items-center justify-between px-5 pt-5">
-        <span className="text-muted-foreground font-mono text-xs tracking-tight">
-          spelunk
-        </span>
-        <ThemeToggle />
-      </header>
-
+      {/* The wordmark and theme toggle that used to sit here now live in the
+          shared SiteHeader, so both routes get them. */}
       <main className="mx-auto w-full max-w-2xl flex-1 px-5 pt-14 pb-20 sm:pt-20">
         <h1 className="text-3xl font-semibold tracking-tight text-balance sm:text-4xl">
           Is that name taken?
