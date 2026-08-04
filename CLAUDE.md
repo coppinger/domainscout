@@ -338,6 +338,20 @@ do **not** "fix" this back to a keyed provider. The API-key machinery
 `PROVIDER_NEEDS_KEY = false` in `bin/`) is intentionally dormant scaffolding kept
 ready for a future keyed provider; with Porkbun it never gates a run.
 
+**Parse every price through `parsePrice()` (`src/price.js`) — never `Number()`.**
+Porkbun quotes prices as **strings** and comma-groups anything over $999
+(`.car` → `"2,060.25"`). A bare `Number()` yields `NaN` on those, which reads as
+"no price known" — so the ten priciest TLDs in the catalogue (`.car`, `.cars`,
+`.auto`, `.security`, `.protection`, `.country`, `.sexy`, `.vana`, `.lotto`,
+`.pr`) silently showed as `no-price` in the CLI and **"not sold"** in `/tld-list`.
+`parsePrice` strips separators only from a correctly-grouped decimal and returns
+`null` for anything else (a European `"2.060,25"`, stray text), because a price
+wrong by 1000x is worse than a missing one — the same "no verdict from an
+ambiguous signal" rule the availability sources follow. It is the one thing
+`web/scripts/seed-tlds.mjs` imports from `src/`: a private copy of this parser is
+exactly how the bug came to live in two places at once. `test/price.test.js`
+pins it.
+
 ## TLD list generation (`scripts/build-tlds.js`)
 
 `data/tlds.json` (`{ tld: rdapBaseUrl | null }`) is generated, **not** hand-edited.

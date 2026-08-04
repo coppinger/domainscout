@@ -67,11 +67,33 @@ export async function fetchPriceMap() {
   const map = {};
   for (const [tld, info] of Object.entries(data.pricing)) {
     if (info?.specialType === 'handshake') continue; // keep normal ICANN extensions only
-    const price = Number(info?.registration); // first-year registration price
-    // Reject 0/blank/NaN: no real registration is free, so treat those as "no price known".
-    if (Number.isFinite(price) && price > 0) map[tld] = price;
+    const price = parsePrice(info?.registration); // first-year registration price
+    if (price !== null) map[tld] = price;
   }
   return map;
+}
+
+// Porkbun quotes prices as STRINGS, and formats anything over $999 with a
+// thousands separator — .car comes back as "2,060.25". A bare Number() yields
+// NaN on those, which then reads as "no price known", i.e. the priciest TLDs in
+// the catalogue looked like they weren't sold at all.
+//
+// Commas are stripped only from a value that is otherwise a well-formed decimal
+// with correct 3-digit grouping. Anything else (a European "2.060,25", a range,
+// stray text) returns null rather than being coerced into a number that would be
+// wrong by 1000x — the same rule as the availability sources: no verdict from an
+// ambiguous signal.
+const MONEY = /^\d{1,3}(?:,\d{3})*(?:\.\d+)?$|^\d+(?:\.\d+)?$/;
+
+// parsePrice(value) -> a positive number, or null for "no price known".
+// Rejects 0/blank/NaN too: no real registration is free.
+export function parsePrice(value) {
+  if (typeof value === 'number') return Number.isFinite(value) && value > 0 ? value : null;
+  if (typeof value !== 'string') return null;
+  const trimmed = value.trim();
+  if (!MONEY.test(trimmed)) return null;
+  const n = Number(trimmed.replace(/,/g, ''));
+  return Number.isFinite(n) && n > 0 ? n : null;
 }
 
 // The default cache: a JSON blob under ~/.cache. Both halves are fail-soft —
