@@ -7,10 +7,10 @@ import { checkAvailability } from '../src/rdap.js';
 import { verifyAvailable } from '../src/whois.js';
 
 // Opt-in, real-network end-to-end checks: `npm run test:live` (sets
-// DOMAINSCOUT_LIVE=1). Skipped by default so `npm test` stays offline and
+// SPELUNK_LIVE=1). Skipped by default so `npm test` stays offline and
 // deterministic. These hit live RDAP + WHOIS, so they can be slow/flaky on a
 // bad connection — that's the trade-off for proving the real bug is fixed.
-const skip = process.env.DOMAINSCOUT_LIVE ? false : 'set DOMAINSCOUT_LIVE=1 to run live checks';
+const skip = process.env.SPELUNK_LIVE ? false : 'set SPELUNK_LIVE=1 to run live checks';
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
 const whoisMap = JSON.parse(

@@ -6,8 +6,9 @@ import {
   CONFIG_FILE,
 } from './config.js';
 import { discoverRdapBase, aiKey, aiModel } from './tld-discovery.js';
+import { readEnv } from './env.js';
 
-// Interactive, zero-dependency config menu for `domainscout config`.
+// Interactive, zero-dependency config menu for `spelunk config`.
 //
 // Three things matter most in this file:
 //   1. The terminal is ALWAYS restored — on normal exit, on a thrown error, on
@@ -48,7 +49,7 @@ function selected(line, on) {
 
 export function transparencyText(bundled, overrides) {
   const { checkable, cantCheck, disabled } = categorizeTlds(bundled, overrides);
-  const hasBackstop = Boolean(process.env.DOMAINSCOUT_FASTLY_KEY);
+  const hasBackstop = Boolean(readEnv('FASTLY_KEY'));
   const lines = [];
   const tag = (e) => (e.custom ? '  (custom)' : '');
 
@@ -73,7 +74,7 @@ export function transparencyText(bundled, overrides) {
 
   lines.push(
     `Note: WHOIS-only registries with an unparseable response still show "can't check"` +
-      (hasBackstop ? ', then the Fastly backstop fills what it can.' : '; set DOMAINSCOUT_FASTLY_KEY for the Fastly backstop.'),
+      (hasBackstop ? ', then the Fastly backstop fills what it can.' : '; set SPELUNK_FASTLY_KEY for the Fastly backstop.'),
   );
   lines.push(
     `Summary: RDAP ${checkable.length} · WHOIS ${cantCheck.length} · disabled ${disabled.length}`,
@@ -294,10 +295,10 @@ async function mainMenuLoop({ bundledTlds, draft, baseline }) {
     const names = allTldNames(bundledTlds, draft.tldOverrides);
     const enabled = names.length - draft.tldOverrides.disabled.length;
     const dirty = isDirty(draft, baseline);
-    const backstopStatus = process.env.DOMAINSCOUT_FASTLY_KEY ? 'active' : 'not set';
+    const backstopStatus = readEnv('FASTLY_KEY') ? 'active' : 'not set';
 
     write(CLEAR);
-    write(`domainscout config${dirty ? '   * unsaved changes' : ''}\n`);
+    write(`spelunk config${dirty ? '   * unsaved changes' : ''}\n`);
     write(`${RULE}\n`);
     rows.forEach((r, i) => {
       let label = r.label;
@@ -501,23 +502,23 @@ async function discoverBaseInterlude(rl, tld) {
 // ── Fastly backstop (read-only env-var status) ───────────────────────────────
 
 // The Fastly token is ENV-ONLY by design (loadFastlyKey reads
-// DOMAINSCOUT_FASTLY_KEY and the menu NEVER writes it to config.json), so this
+// SPELUNK_FASTLY_KEY and the menu NEVER writes it to config.json), so this
 // is purely informational: show whether it's active and how to enable it. Stays
 // in raw mode — no readline, no draft, nothing to persist.
 async function backstopInfoScreen() {
   for (;;) {
-    const active = Boolean(process.env.DOMAINSCOUT_FASTLY_KEY);
+    const active = Boolean(readEnv('FASTLY_KEY'));
     write(CLEAR);
     write('Fastly backstop (optional)\n');
     write(`${RULE}\n`);
-    write(`Status: ${active ? 'ACTIVE — DOMAINSCOUT_FASTLY_KEY is set' : 'not set'}\n\n`);
+    write(`Status: ${active ? 'ACTIVE — SPELUNK_FASTLY_KEY is set' : 'not set'}\n\n`);
     write("Fastly's Domain Research API (the successor to Domainr) is a universal\n");
     write("availability source. It resolves the few TLDs RDAP and WHOIS can't\n");
     write('(e.g. .es / .eu / .it). Without it the tool still checks everything\n');
     write('else via RDAP + WHOIS.\n\n');
     write('The token is read from the environment only — it is never written to\n');
     write('disk. Enable it by exporting the variable in your shell:\n\n');
-    write('  export DOMAINSCOUT_FASTLY_KEY=<your-fastly-api-token>\n\n');
+    write('  export SPELUNK_FASTLY_KEY=<your-fastly-api-token>\n\n');
     write('Esc/q back\n');
 
     const key = await readKey();

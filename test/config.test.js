@@ -10,16 +10,21 @@ import { join } from 'node:path';
 // isolated to this file.
 const home = mkdtempSync(join(tmpdir(), 'ds-cfg-'));
 process.env.HOME = home;
+// Both spellings must go: readEnv falls back to the pre-rename DOMAINSCOUT_*
+// names, so clearing only SPELUNK_* would let a real key in the developer's
+// environment leak in and decide these assertions.
+delete process.env.SPELUNK_API_KEY;
 delete process.env.DOMAINSCOUT_API_KEY;
-const cfgFile = join(home, '.config', 'domainscout', 'config.json');
+const cfgFile = join(home, '.config', 'spelunk', 'config.json');
 
 const { loadConfig, saveConfig, loadFastlyKey, resolveEffectiveTlds, categorizeTlds, resolveOutputDefaults } =
   await import('../src/config.js');
+delete process.env.SPELUNK_FASTLY_KEY;
 delete process.env.DOMAINSCOUT_FASTLY_KEY;
 
 const writeCfg = (obj) => {
   rmSync(join(home, '.config'), { recursive: true, force: true });
-  mkdirSync(join(home, '.config', 'domainscout'), { recursive: true });
+  mkdirSync(join(home, '.config', 'spelunk'), { recursive: true });
   writeFileSync(cfgFile, JSON.stringify(obj));
 };
 
@@ -89,7 +94,7 @@ test('loadConfig: normalizes a hand-mangled file and preserves unknown keys', as
 
 test('loadConfig: malformed JSON degrades to defaults rather than throwing', async () => {
   rmSync(join(home, '.config'), { recursive: true, force: true });
-  mkdirSync(join(home, '.config', 'domainscout'), { recursive: true });
+  mkdirSync(join(home, '.config', 'spelunk'), { recursive: true });
   writeFileSync(cfgFile, '{not json');
   const cfg = await loadConfig();
   assert.deepEqual(cfg.tldOverrides, { disabled: [], custom: {} });
@@ -116,17 +121,69 @@ test('loadFastlyKey: reads the env var only; the config file is ignored', async 
   await saveConfig({ fastly: { key: 'from-config' } });
   assert.equal(await loadFastlyKey(), null);
 
-  process.env.DOMAINSCOUT_FASTLY_KEY = 'from-env';
+  process.env.SPELUNK_FASTLY_KEY = 'from-env';
   try {
     assert.equal(await loadFastlyKey(), 'from-env');
+  } finally {
+    delete process.env.SPELUNK_FASTLY_KEY;
+  }
+});
+
+test('loadFastlyKey: null when the env var is unset', async () => {
+  delete process.env.SPELUNK_FASTLY_KEY;
+  assert.equal(await loadFastlyKey(), null);
+});
+
+// The rename from `domainscout` to `spelunk` renamed every DOMAINSCOUT_* var.
+// Dropping the old spelling would kill the Fastly backstop SILENTLY — no error,
+// just stubborn TLDs quietly degrading to `unsupported`.
+test('loadFastlyKey: honors the pre-rename DOMAINSCOUT_ name', async () => {
+  process.env.DOMAINSCOUT_FASTLY_KEY = 'legacy-env';
+  try {
+    assert.equal(await loadFastlyKey(), 'legacy-env');
   } finally {
     delete process.env.DOMAINSCOUT_FASTLY_KEY;
   }
 });
 
-test('loadFastlyKey: null when the env var is unset', async () => {
-  delete process.env.DOMAINSCOUT_FASTLY_KEY;
-  assert.equal(await loadFastlyKey(), null);
+test('loadFastlyKey: the current SPELUNK_ name wins over the legacy one', async () => {
+  process.env.DOMAINSCOUT_FASTLY_KEY = 'legacy-env';
+  process.env.SPELUNK_FASTLY_KEY = 'current-env';
+  try {
+    assert.equal(await loadFastlyKey(), 'current-env');
+  } finally {
+    delete process.env.DOMAINSCOUT_FASTLY_KEY;
+    delete process.env.SPELUNK_FASTLY_KEY;
+  }
+});
+
+// Same hazard on disk: the config dir moved to ~/.config/spelunk, and a user
+// who set TLD overrides under the old name must not silently revert to
+// defaults. Reads fall back; writes always go to the new location.
+test('loadConfig: falls back to the pre-rename ~/.config/domainscout file', async () => {
+  rmSync(join(home, '.config'), { recursive: true, force: true });
+  mkdirSync(join(home, '.config', 'domainscout'), { recursive: true });
+  writeFileSync(
+    join(home, '.config', 'domainscout', 'config.json'),
+    JSON.stringify({ tldOverrides: { disabled: ['tv'], custom: {} } }),
+  );
+
+  const cfg = await loadConfig();
+  assert.deepEqual(cfg.tldOverrides.disabled, ['tv']);
+});
+
+test('loadConfig: the current location wins when both exist', async () => {
+  rmSync(join(home, '.config'), { recursive: true, force: true });
+  mkdirSync(join(home, '.config', 'domainscout'), { recursive: true });
+  mkdirSync(join(home, '.config', 'spelunk'), { recursive: true });
+  writeFileSync(
+    join(home, '.config', 'domainscout', 'config.json'),
+    JSON.stringify({ tldOverrides: { disabled: ['tv'], custom: {} } }),
+  );
+  writeFileSync(cfgFile, JSON.stringify({ tldOverrides: { disabled: ['io'], custom: {} } }));
+
+  const cfg = await loadConfig();
+  assert.deepEqual(cfg.tldOverrides.disabled, ['io']);
 });
 
 // ── resolveOutputDefaults ─────────────────────────────────────────────────────

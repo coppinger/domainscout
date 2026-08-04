@@ -10,15 +10,16 @@ import { fetchWithRetry } from './fetchRetry.js';
 // Per the spec's hard rule, a failure NEVER reads as 'taken'. fetch does not
 // throw on 4xx/5xx, so only the catch (network / TimeoutError / AbortError)
 // maps to 'error'. `base` already ends in a trailing slash.
-export async function checkAvailability(name, tld, base) {
+export async function checkAvailability(name, tld, base, { fetchImpl } = {}) {
   const url = `${base}domain/${name}.${tld}`;
   try {
     const res = await fetchWithRetry(url, {
+      ...(fetchImpl ? { fetchImpl } : {}),
       init: {
         redirect: 'follow',
         headers: {
           Accept: 'application/rdap+json',
-          'User-Agent': 'domainscout/0.x',
+          'User-Agent': 'spelunk/0.x',
         },
       },
     });

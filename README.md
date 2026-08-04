@@ -1,11 +1,11 @@
-# domainscout
+# spelunk
 
 A fast command-line tool for checking domain availability during a naming
 session. Type one candidate name and instantly see which extensions are open,
 each with its first-year registration price, in a clean terminal table.
 
 ```
-$ ds quillstride
+$ spelunk quillstride
 DOMAIN           AVAILABILITY   PRICE
 quillstride.ai   available     $82.70
 quillstride.app  available     $10.81
@@ -28,65 +28,64 @@ quillstride.me   available      $8.80
 Requires **Node.js >= 26**. No dependencies.
 
 ```sh
-git clone <repo> && cd domainscout
-npm link        # or: node bin/domainscout.js <name>
+git clone <repo> && cd spelunk
+npm link        # or: node bin/spelunk.js <name>
 ```
 
-`npm link` installs two names for the same command: **`ds`** (what the examples
-below use) and `domainscout`. They're interchangeable.
+`npm link` installs the command as **`spelunk`**.
 
 ## Usage
 
 ```sh
-ds <name>          # check one name across every bundled extension
-ds <name>.<tld>    # check just that one extension, e.g. myidea.com
-ds <name> --json   # machine-readable output (all statuses)
-ds <name> --no-json # force the table when JSON is your default
-ds <name> --color  # / --no-color: override the configured color default
-ds add <tld>       # add a custom TLD; Claude finds + verifies its RDAP server
-ds add <tld> <url> # ...or give the RDAP base URL yourself
-ds config          # interactive menu: TLD set, output defaults, transparency view
-ds setup           # optional: store an API key for a keyed price source
+spelunk <name>          # check one name across every bundled extension
+spelunk <name>.<tld>    # check just that one extension, e.g. myidea.com
+spelunk <name> --json   # machine-readable output (all statuses)
+spelunk <name> --no-json # force the table when JSON is your default
+spelunk <name> --color  # / --no-color: override the configured color default
+spelunk add <tld>       # add a custom TLD; Claude finds + verifies its RDAP server
+spelunk add <tld> <url> # ...or give the RDAP base URL yourself
+spelunk config          # interactive menu: TLD set, output defaults, transparency view
+spelunk setup           # optional: store an API key for a keyed price source
 ```
 
-Give a bare name (`ds myidea`) to sweep every enabled extension;
+Give a bare name (`spelunk myidea`) to sweep every enabled extension;
 confirmed-taken ones are hidden — the point is spotting open names fast.
 
-Add the extension (`ds myidea.com`) to check just that one domain. The
+Add the extension (`spelunk myidea.com`) to check just that one domain. The
 row is always shown, taken or not, and asking for an extension you've disabled in
 `config` checks it anyway (it says so). Extensions that aren't in the bundled set
-are still attempted via WHOIS; if nothing can resolve one, domainscout points you
-at `ds add <tld>` instead of guessing.
+are still attempted via WHOIS; if nothing can resolve one, spelunk points you
+at `spelunk add <tld>` instead of guessing.
 
 ## Configuration
 
-`ds config` opens an interactive, arrow-key menu (no dependencies) to
-tailor a run. Settings are stored in `~/.config/domainscout/config.json` and
+`spelunk config` opens an interactive, arrow-key menu (no dependencies) to
+tailor a run. Settings are stored in `~/.config/spelunk/config.json` and
 layered over the bundled defaults — the generated `data/tlds.json` is never
 touched. Explicit CLI flags (`--json`, `--no-json`, `--color`, `--no-color`)
 always override the saved defaults for a single run.
 
 - **Manage TLDs** — enable/disable which extensions get checked, and add your own
-  custom TLD. Give its RDAP base URL, or leave it blank to have domainscout find
+  custom TLD. Give its RDAP base URL, or leave it blank to have spelunk find
   it. It first checks the **IANA RDAP bootstrap** — the authoritative registry
   that covers every gTLD (`.day`, `.app`, `.dev`, …), no API key needed. For the
   ccTLDs the bootstrap omits, if `ANTHROPIC_API_KEY` is set Claude looks up the
-  server as a fallback. Either way domainscout **verifies the answer live** before
+  server as a fallback. Either way spelunk **verifies the answer live** before
   trusting it (a bootstrap base must answer RDAP; a Claude guess must resolve a
   known-registered control domain *and* 404 a gibberish name) — an unverified
   result is stored as "can't check", never as a real availability source. Set
-  `DOMAINSCOUT_AI_MODEL` to pick a different fallback model (default
+  `SPELUNK_AI_MODEL` to pick a different fallback model (default
   `claude-haiku-4-5`; e.g. `claude-opus-4-8` is more capable).
 
-  Prefer one command? `ds add day` does the same from the shell —
+  Prefer one command? `spelunk add day` does the same from the shell —
   bootstrap first, Claude as fallback — or pass the base URL yourself with
-  `ds add day https://pubapi.registry.google/rdap/`. Either way the
+  `spelunk add day https://pubapi.registry.google/rdap/`. Either way the
   verified-or-"can't check" rule above still holds.
 - **Output defaults** — default to JSON, colorize the table, and choose whether
   `taken` / `error` / `can't check` rows appear (`available` is always shown).
 - **Behind the scenes** — a read-only view of the effective set: which TLDs will
   actually be checked (RDAP base present), which can't be (no RDAP base), and
-  which you've disabled. Piping `ds config` to a non-terminal prints
+  which you've disabled. Piping `spelunk config` to a non-terminal prints
   this view directly.
 
 ## How it works
@@ -98,15 +97,15 @@ always override the saved defaults for a single run.
      TLD with a bundled RDAP server. No API key. `404 → available`,
      `200 → taken`. An RDAP `available` is then cross-checked over WHOIS to catch
      reserved/premium names that RDAP can't see.
-  2. **WHOIS** (keyless) for TLDs with no RDAP server. domainscout queries the
+  2. **WHOIS** (keyless) for TLDs with no RDAP server. spelunk queries the
      registry's WHOIS directly and classifies the response — not-found →
      `available`, registration metadata → `taken`, reserved phrases → `reserved`,
      anything ambiguous stays `can't check`. This now resolves most ccTLDs
      (`.co`, `.gg`, `.us`, `.ca`, `.so`, …) that previously read as `can't check`.
   3. **Fastly Domain Research** (optional, keyed) — a universal availability API
      that fills any TLD the keyless layers left as `can't check`/`error`. Set
-     `DOMAINSCOUT_FASTLY_KEY` (a Fastly API token) to enable it; without the
-     token, domainscout just uses RDAP + WHOIS. It only fills gaps — never
+     `SPELUNK_FASTLY_KEY` (a Fastly API token) to enable it; without the
+     token, spelunk just uses RDAP + WHOIS. It only fills gaps — never
      overriding a confident RDAP/WHOIS verdict — and any failure is fail-soft (no
      signal). (This is the successor to the now-deprecated Domainr API, which
      Fastly acquired.)
@@ -138,7 +137,7 @@ you don't lose an option.
   `.ca`) are now resolved keylessly over WHOIS instead of showing `can't check`.
   A TLD that no layer can confidently resolve still ships as **`can't check`**
   (price shown, availability unknown) rather than guessing — set
-  `DOMAINSCOUT_FASTLY_KEY` for the optional Fastly Domain Research backstop to
+  `SPELUNK_FASTLY_KEY` for the optional Fastly Domain Research backstop to
   close most of those gaps.
 - **Prices are Porkbun's retail rates**, not a market minimum. Treat them as a
   ballpark for the first-year cost.
@@ -146,7 +145,7 @@ you don't lose an option.
   registration is actually restricted; a domain in redemption/pending-delete
   reads as `taken` (it can't be freshly registered yet). Both are acceptable
   for a quick brainstorm check.
-- To force a price refresh, delete the cache: `~/.cache/domainscout/`.
+- To force a price refresh, delete the cache: `~/.cache/spelunk/`.
 
 ## Maintenance
 

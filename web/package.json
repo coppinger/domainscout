@@ -1,0 +1,44 @@
+{
+  "name": "spelunk-web",
+  "version": "0.1.0",
+  "private": true,
+  "comment": "Node is pinned to 24.x, the newest Vercel offers. The root CLI package declares node>=26, but nothing this app imports from ../src needs it (structuredClone, the newest API in there, is Node 17+ and lives in config-menu.js, which is CLI-only). Deploy with Root Directory=web so Vercel reads THIS engines field, not the root one.",
+  "engines": {
+    "node": "24.x"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "lint": "eslint",
+    "tlds:harvest": "node scripts/harvest-tlds.mjs",
+    "tlds:seed": "node --env-file=.env.local scripts/seed-tlds.mjs",
+    "data:audit": "node --env-file=.env.local scripts/audit-tlds.mjs"
+  },
+  "dependencies": {
+    "@neondatabase/serverless": "^1.1.0",
+    "@tanstack/react-table": "^8.21.3",
+    "class-variance-authority": "^0.7.1",
+    "clsx": "^2.1.1",
+    "cmdk": "^1.1.1",
+    "next": "16.2.12",
+    "nucleo-ui-outline-18": "^1.5.0",
+    "radix-ui": "^1.6.7",
+    "react": "19.2.4",
+    "react-dom": "19.2.4",
+    "server-only": "^0.0.1",
+    "shadcn": "^4.16.1",
+    "tailwind-merge": "^3.6.0",
+    "tw-animate-css": "^1.4.0"
+  },
+  "devDependencies": {
+    "@tailwindcss/postcss": "^4",
+    "@types/node": "^20",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "eslint": "^9",
+    "eslint-config-next": "16.2.12",
+    "tailwindcss": "^4",
+    "typescript": "^5"
+  }
+}

@@ -3,12 +3,13 @@ import { homedir } from 'node:os';
 import { join } from 'node:path';
 import * as readline from 'node:readline/promises';
 import { stdin as input, stdout as output } from 'node:process';
+import { readEnv } from './env.js';
 
-// User configuration for domainscout. One JSON file holds three independent
+// User configuration for spelunk. One JSON file holds three independent
 // concerns, all optional (absence => default):
 //   apiKey        — dormant key machinery for a future keyed price source
 //                   (the default Porkbun source is keyless; see
-//                   PROVIDER_NEEDS_KEY in bin/domainscout.js).
+//                   PROVIDER_NEEDS_KEY in bin/spelunk.js).
 //   tldOverrides  — a per-user LAYER over the generated, bundled data/tlds.json:
 //                   which bundled TLDs are disabled, plus custom TLDs to add.
 //                   data/tlds.json is generated and is NEVER edited by this code.
@@ -17,9 +18,25 @@ import { stdin as input, stdout as output } from 'node:process';
 // Every reader here degrades rather than throwing: a missing or hand-mangled
 // config file must never crash a session.
 
-const ENV_KEY = 'DOMAINSCOUT_API_KEY';
-const CONFIG_DIR = join(homedir(), '.config', 'domainscout');
+const ENV_KEY = 'API_KEY';
+const CONFIG_DIR = join(homedir(), '.config', 'spelunk');
 export const CONFIG_FILE = join(CONFIG_DIR, 'config.json');
+
+// Pre-rename location, read-only. Someone who configured this tool back when it
+// was `domainscout` keeps their TLD overrides and output prefs across the
+// rename instead of silently reverting to defaults. Writes always target
+// CONFIG_FILE, so the first save through `spelunk config` migrates them over.
+const LEGACY_CONFIG_FILE = join(homedir(), '.config', 'domainscout', 'config.json');
+
+// Config file as text, current location preferred. Rejects like readFile when
+// neither exists — every caller already treats that as "no config".
+async function readConfigText() {
+  try {
+    return await readFile(CONFIG_FILE, 'utf8');
+  } catch {
+    return await readFile(LEGACY_CONFIG_FILE, 'utf8');
+  }
+}
 
 // Single source of truth for defaults. DEFAULT_OUTPUT reproduces today's
 // no-config table behavior (taken hidden; error + unsupported shown). color is
@@ -37,11 +54,12 @@ const DEFAULT_TLD_OVERRIDES = { disabled: [], custom: {} };
 // ── API key (unchanged behavior) ───────────────────────────────────────────
 
 // Resolution order: env var wins (CI / power users), else the config file
-// written by `domainscout setup`. Returns null when neither is set.
+// written by `spelunk setup`. Returns null when neither is set.
 export async function loadKey() {
-  if (process.env[ENV_KEY]) return process.env[ENV_KEY];
+  const fromEnv = readEnv(ENV_KEY);
+  if (fromEnv) return fromEnv;
   try {
-    const cfg = JSON.parse(await readFile(CONFIG_FILE, 'utf8'));
+    const cfg = JSON.parse(await readConfigText());
     return cfg.apiKey ?? null;
   } catch {
     return null;
@@ -55,7 +73,7 @@ export async function loadKey() {
 // unset, in which case the backstop is skipped and the run uses RDAP + WHOIS
 // only. `config` surfaces whether it's set but cannot store it.
 export async function loadFastlyKey() {
-  return process.env.DOMAINSCOUT_FASTLY_KEY || null;
+  return readEnv('FASTLY_KEY') ?? null;
 }
 
 // Interactive setup. Because the default source is keyless, the key is optional
@@ -63,13 +81,13 @@ export async function loadFastlyKey() {
 export async function runSetup() {
   const rl = readline.createInterface({ input, output });
   try {
-    console.log('domainscout setup');
+    console.log('spelunk setup');
     console.log('The default price source (Porkbun) needs no API key — leave blank to skip.');
     const key = (await rl.question('API key (optional, stored for keyed price sources): ')).trim();
     if (key) {
       await saveConfig({ apiKey: key });
       console.log(`Saved to ${CONFIG_FILE} (mode 0600).`);
-      console.log(`You can also set ${ENV_KEY} in your environment instead.`);
+      console.log(`You can also set SPELUNK_${ENV_KEY} in your environment instead.`);
     } else {
       console.log('No key entered — nothing stored. Porkbun pricing works without one.');
     }
@@ -86,7 +104,7 @@ export async function runSetup() {
 export async function loadConfig() {
   let raw;
   try {
-    raw = JSON.parse(await readFile(CONFIG_FILE, 'utf8'));
+    raw = JSON.parse(await readConfigText());
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
   } catch {
     raw = {}; // missing / unreadable / malformed — treat as empty
@@ -141,7 +159,7 @@ export async function loadConfig() {
 export async function saveConfig(partial) {
   let raw;
   try {
-    raw = JSON.parse(await readFile(CONFIG_FILE, 'utf8'));
+    raw = JSON.parse(await readConfigText());
     if (raw === null || typeof raw !== 'object' || Array.isArray(raw)) raw = {};
   } catch {
     raw = {};
@@ -173,7 +191,7 @@ export function resolveEffectiveTlds(bundled, overrides = DEFAULT_TLD_OVERRIDES)
   return eff;
 }
 
-// Resolve ONE explicitly-requested TLD (`domainscout myidea.com`) to the base a
+// Resolve ONE explicitly-requested TLD (`spelunk myidea.com`) to the base a
 // run should use. Same precedence as resolveEffectiveTlds — custom overrides
 // bundled — but WITHOUT the disable step: naming an extension outright is a
 // stronger signal of intent than having switched it off for the default sweep,

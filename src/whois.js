@@ -1,7 +1,7 @@
 import net from 'node:net';
 
 // Zero-dependency WHOIS cross-check that catches reserved / blocked / premium
-// names which RDAP reports as a bare 404 — and which the rest of domainscout
+// names which RDAP reports as a bare 404 — and which the rest of spelunk
 // would therefore call "available". A reserved name has no registration record,
 // so checkAvailability() maps its 404 to 'available'; but the name is NOT
 // registrable. WHOIS exposes that distinction ("Reserved Domain Name") where

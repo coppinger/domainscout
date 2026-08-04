@@ -17,7 +17,7 @@ import { dirname, join } from 'node:path';
 import { isLive, isAuthoritative, bootstrapBase } from '../src/rdap-verify.js';
 import { lookupWhoisServer } from '../src/whois.js';
 
-const BUILD_UA = 'domainscout-build/0.x';
+const BUILD_UA = 'spelunk-build/0.x';
 
 const BOOTSTRAP_URL = 'https://data.iana.org/rdap/dns.json';
 

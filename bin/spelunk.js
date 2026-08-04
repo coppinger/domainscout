@@ -4,16 +4,14 @@ import { fileURLToPath } from 'node:url';
 import { dirname, join } from 'node:path';
 import { readFile } from 'node:fs/promises';
 
-import { pool } from '../src/pool.js';
-import { checkAvailability } from '../src/rdap.js';
-import { verifyAvailable, classifyAvailability } from '../src/whois.js';
-import { backfill } from '../src/fastly.js';
+import { sweep, mergeRows } from '../src/scout.js';
 import { loadPriceMap } from '../src/price.js';
-import { renderTable, toJson, deriveStatus } from '../src/render.js';
+import { renderTable, toJson } from '../src/render.js';
 import { loadKey, loadFastlyKey, runSetup, loadConfig, resolveEffectiveTlds, resolveTldBase, resolveOutputDefaults } from '../src/config.js';
 import { runConfigMenu } from '../src/config-menu.js';
 import { runAdd } from '../src/add-tld.js';
 import { parseQuery } from '../src/query.js';
+import { readEnv } from '../src/env.js';
 
 const POOL_SIZE = 8; // fixed concurrency — fast while spreading load across registries
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -22,14 +20,14 @@ const WHOIS_PATH = join(__dirname, '..', 'data', 'whois.json');
 
 // Porkbun's pricing/get is keyless, so no key is required to run. Flip this
 // (and wire the key into loadPriceMap) if a keyed price provider is ever added;
-// the setup command + DOMAINSCOUT_API_KEY mechanism already exists for that.
+// the setup command + SPELUNK_API_KEY mechanism already exists for that.
 const PROVIDER_NEEDS_KEY = false;
 
 function usage() {
-  console.error(`Usage: ds <name>[.tld] [--json|--no-json] [--color|--no-color]
-       ds add <tld> [rdapBaseUrl]
-       ds setup
-       ds config
+  console.error(`Usage: spelunk <name>[.tld] [--json|--no-json] [--color|--no-color]
+       spelunk add <tld> [rdapBaseUrl]
+       spelunk setup
+       spelunk config
 
   <name>       project-name candidate to check across every enabled extension
   <name>.<tld> check that ONE extension only, e.g. "myidea.com" (always shown,
@@ -42,10 +40,10 @@ function usage() {
   setup        store an API key (dormant; Porkbun pricing is keyless)
   config       interactive menu: TLD set, output defaults, behind-the-scenes view
 
-  Installed as both "ds" and "domainscout" — the two are interchangeable.
+  Installed as "spelunk".
 
   Availability uses RDAP, then WHOIS for TLDs without an RDAP server. Set
-  DOMAINSCOUT_FASTLY_KEY (a Fastly Domain Research API token) to add a universal
+  SPELUNK_FASTLY_KEY (a Fastly Domain Research API token) to add a universal
   backstop for registries WHOIS can't resolve (e.g. .es/.eu/.it).`);
 }
 
@@ -124,7 +122,7 @@ async function main() {
   const config = await loadConfig();
   const apiKey = await loadKey();
   if (PROVIDER_NEEDS_KEY && !apiKey) {
-    console.error('No API key found. Run: ds setup');
+    console.error('No API key found. Run: spelunk setup');
     process.exit(1);
   }
 
@@ -146,7 +144,7 @@ async function main() {
   }
   const tlds = Object.keys(tldMap);
   if (tlds.length === 0) {
-    console.error('All TLDs are disabled — run `ds config` to enable some.');
+    console.error('All TLDs are disabled — run `spelunk config` to enable some.');
     process.exit(2);
   }
 
@@ -160,55 +158,23 @@ async function main() {
   // WHOIS cross-check: RDAP's 404 ('available') cannot see reserved/premium
   // names (they have no registration record), so we confirm 'available' verdicts
   // against WHOIS, which only ever refines them downward (-> reserved/taken) on a
-  // confident signal. Opt out with DOMAINSCOUT_NO_WHOIS for a pure-RDAP run.
-  const noWhois = Boolean(process.env.DOMAINSCOUT_NO_WHOIS);
+  // confident signal. Opt out with SPELUNK_NO_WHOIS for a pure-RDAP run.
+  const noWhois = Boolean(readEnv('NO_WHOIS'));
   const whoisMap = noWhois ? {} : await loadWhois();
   const fastlyKey = await loadFastlyKey();
 
-  // Availability (RDAP/WHOIS, per-TLD pool) and price (one bulk fetch) are
-  // independent, so run them concurrently and wait for both — wall time is the
-  // slower of the two, not their sum. The worker NEVER throws (it always returns
-  // a result), so the pool can't stall, and loadPriceMap never rejects.
-  //
-  // Per-TLD source cascade (each layer emits a verdict only on a confident
-  // signal; ambiguity/failure -> 'unsupported'/'error', never a guess):
-  //   1. RDAP        — when a base exists; an 'available' is WHOIS-refined down.
-  //   2. WHOIS-primary — when there's no RDAP base, classify WHOIS outright
-  //                      (free->available / registered->taken / reserved), else
-  //                      'unsupported'. The Fastly backstop fills what's left.
+  // Availability (the RDAP/WHOIS/Fastly cascade, per-TLD pool) and price (one
+  // bulk fetch) are independent, so run them concurrently and wait for both —
+  // wall time is the slower of the two, not their sum. sweep() never rejects
+  // (every path returns a verdict) and loadPriceMap never rejects, so neither
+  // half can take the run down. The cascade itself lives in src/scout.js, shared
+  // with the web app.
   const [availability, priceMap] = await Promise.all([
-    pool(tlds, POOL_SIZE, async (tld) => {
-      const base = tldMap[tld];
-      if (base) {
-        let availability = await checkAvailability(normalized, tld, base);
-        // Only an RDAP 'available' needs the WHOIS reserved/premium cross-check.
-        if (availability === 'available' && !noWhois) {
-          availability = await verifyAvailable(normalized, tld, whoisMap);
-        }
-        return { tld, availability };
-      }
-      // No RDAP base: use WHOIS as the primary signal (opt-out -> 'unsupported').
-      const availability = noWhois
-        ? 'unsupported'
-        : await classifyAvailability(normalized, tld, whoisMap);
-      return { tld, availability };
-    }),
+    sweep(normalized, tldMap, { whoisMap, noWhois, fastlyKey, concurrency: POOL_SIZE }),
     loadPriceMap(),
   ]);
 
-  // 3. Fastly backstop (keyed): resolve any TLD the keyless layers left as
-  //    'unsupported'/'error' via the Fastly Domain Research API. The gap-set and
-  //    the fill-only/never-override rule live in backfill() next to the source;
-  //    here we just hand it the rows. No-op (no requests) without a key.
-  await backfill(availability, normalized, fastlyKey, { concurrency: POOL_SIZE });
-
-  // Merge the two independent results into one row per TLD. deriveStatus owns the
-  // one derived status (available + no price -> no-price); reserved/taken/error/
-  // unsupported pass through.
-  const rows = availability.map(({ tld, availability: a }) => {
-    const price = priceMap[tld] ?? null;
-    return { tld, status: deriveStatus(a, price), price };
-  });
+  const rows = mergeRows(availability, priceMap);
 
   // Output: explicit CLI flags beat the configured defaults per run. Color is
   // additionally force-disabled when stdout isn't a TTY so piped output stays clean.
@@ -221,7 +187,7 @@ async function main() {
 
   // Asking for one extension means asking for its verdict whatever it is, so the
   // hide-toggles (which exist to keep a 30-TLD sweep readable) are overridden —
-  // otherwise `domainscout google.com` would print "no available extensions".
+  // otherwise `spelunk google.com` would print "no available extensions".
   const out = useJson
     ? toJson(normalized, rows)
     : renderTable(normalized, rows, {
@@ -236,7 +202,7 @@ async function main() {
   // pointer: adding it stores a verified RDAP base for next time.
   if (single && !single.known && rows[0]?.status === 'unsupported') {
     console.error(`\n.${onlyTld} isn't in the bundled TLD set and no source could resolve it.`);
-    console.error(`Add it (Claude finds + verifies the RDAP server) with:  ds add ${onlyTld}`);
+    console.error(`Add it (Claude finds + verifies the RDAP server) with:  spelunk add ${onlyTld}`);
   }
 }
 

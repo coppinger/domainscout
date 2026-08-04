@@ -1,4 +1,5 @@
 import { fetchWithRetry } from './fetchRetry.js';
+import { readEnv } from './env.js';
 import { isAuthoritative, isLive, bootstrapBase } from './rdap-verify.js';
 
 // Discovery of the one "part" a custom TLD needs that the user otherwise has to
@@ -19,7 +20,7 @@ import { isAuthoritative, isLive, bootstrapBase } from './rdap-verify.js';
 // caller falls back to a null base ("can't check") when nothing verifies.
 //
 // Zero-dependency by design: this calls the Anthropic Messages API directly with
-// global fetch, matching how the rest of domainscout talks to registry APIs (no
+// global fetch, matching how the rest of spelunk talks to registry APIs (no
 // SDK, no build step). The key comes from ANTHROPIC_API_KEY — intentionally
 // separate from config.json's dormant `apiKey` namespace, which is reserved for
 // a future keyed *price* provider.
@@ -29,7 +30,7 @@ const ANTHROPIC_VERSION = '2023-06-01';
 const BOOTSTRAP_URL = 'https://data.iana.org/rdap/dns.json';
 // Default to a fast/cheap model — finding a TLD's RDAP server is a small factual
 // lookup and the answer is verified live regardless. Override with
-// DOMAINSCOUT_AI_MODEL (e.g. claude-opus-4-8) for a more capable model.
+// SPELUNK_AI_MODEL (e.g. claude-opus-4-8) for a more capable model.
 const DEFAULT_MODEL = 'claude-haiku-4-5';
 
 // Structured-output schema: Claude must return concrete, verifiable parts, not
@@ -88,7 +89,7 @@ export function aiKey() {
 }
 
 export function aiModel() {
-  return process.env.DOMAINSCOUT_AI_MODEL || DEFAULT_MODEL;
+  return readEnv('AI_MODEL') || DEFAULT_MODEL;
 }
 
 // Normalize a model-suggested base to the stored shape (https + trailing slash),
